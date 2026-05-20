@@ -258,6 +258,22 @@ def get_session_details(session_id):
     except Exception as e:
         return jsonify({'error': str(e)}), 500
 
+@quiz_bp.route('/me/skill', methods=['GET'])
+@jwt_required()
+def my_skill():
+    """
+    Nivel del estudiante autenticado: p_correct global, por tema y por
+    dificultad, en escala probabilidad y logit. Calculado en caliente
+    desde los Answer del usuario en sesiones 'completed'.
+    """
+    try:
+        user_id = int(get_jwt_identity())
+        from student_skill import compute_student_skill
+        return jsonify(compute_student_skill(db, user_id)), 200
+    except Exception as e:
+        return jsonify({'error': str(e)}), 500
+
+
 @quiz_bp.route('/count', methods=['POST'])
 def count_questions():
     """Count available questions based on filters from database"""
