@@ -107,7 +107,7 @@ const TeacherDashboard = () => {
             </div>
 
             {/* Tabs */}
-            <div className="flex gap-1 mb-6 border-b border-line overflow-x-auto">
+            <div className="flex gap-1 mb-6 border-b border-line overflow-x-auto no-scrollbar">
                 {tabs.map(tab => (
                     <button
                         key={tab.id}

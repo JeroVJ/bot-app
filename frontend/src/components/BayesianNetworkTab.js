@@ -1145,7 +1145,7 @@ const BayesianNetworkTab = () => {
       )}
 
       {/* Inner sub-tabs */}
-      <div className="flex gap-0.5 border-b border-line overflow-x-auto">
+      <div className="flex gap-0.5 border-b border-line overflow-x-auto no-scrollbar">
         {tabs.map(tab => (
           <button key={tab.id} onClick={() => setActiveTab(tab.id)}
             className={cn(
