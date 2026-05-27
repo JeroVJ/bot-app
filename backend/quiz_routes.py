@@ -483,13 +483,20 @@ def get_next_adaptive():
         last_answer = session_answers[-1] if session_answers else None
         last_qid = last_answer.question_id if last_answer else None
 
+        # Preguntas falladas y aún no acertadas, en orden cronológico
+        # (la más reciente al final): objetivo del loop-back Dijkstra.
+        correct_qids = {a.question_id for a in session_answers if a.is_correct}
+        wrong_qids = [a.question_id for a in session_answers
+                      if not a.is_correct and a.question_id not in correct_qids]
+
         # Use graph to select next question
         from graph_engine import quiz_graph
         next_qid = quiz_graph.get_next_question(
             last_qid=last_qid,
             asked_ids=set(asked_ids),
             available_qids=[q.question_id for q in available_questions],
-            performance=performance
+            performance=performance,
+            wrong_qids=wrong_qids,
         )
 
         if next_qid is None:

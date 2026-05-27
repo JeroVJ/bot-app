@@ -197,6 +197,85 @@ def test_incremental_ingest_matches_rebuild(app):
     assert rows == EXPECTED_AGG
 
 
+def _build_toy_graph(db):
+    """Helper: siembra el fixture, reconstruye y devuelve un QuizGraph."""
+    from models import Question
+    from graph_pipeline import rebuild_full
+    from graph_engine import QuizGraph
+
+    _seed_toy_data(db)
+    rebuild_full(db)
+    g = QuizGraph()
+    g.build(db, Question)
+    return g
+
+
+def test_loopback_returns_deterministic_first_hop(app):
+    """
+    Grafo del fixture forma el ciclo 1→2→3→4→5→1.
+    Estudiante en last_qid=5, falló q3. Camino de menor peso 5→1→2→3.
+    El primer salto NO contestado debe ser 1 (determinista).
+    """
+    from models import db
+    g = _build_toy_graph(db)
+
+    nxt = g.get_next_question(
+        last_qid=5,
+        asked_ids={5, 3},
+        available_qids=[1, 2, 4],
+        wrong_qids=[3],
+    )
+    assert nxt == 1
+
+
+def test_loopback_closes_loop_when_path_exhausted(app):
+    """
+    Si todas las preguntas intermedias del camino ya se contestaron, se cierra
+    el bucle reintentando la propia pregunta fallada. last_qid=2, falló q3,
+    camino 2→3: el único salto es el objetivo 3.
+    """
+    from models import db
+    g = _build_toy_graph(db)
+
+    nxt = g.get_next_question(
+        last_qid=2,
+        asked_ids={2, 3},
+        available_qids=[1, 4, 5],
+        wrong_qids=[3],
+    )
+    assert nxt == 3
+
+
+def test_no_wrong_question_falls_back_to_remaining(app):
+    """Sin preguntas falladas, devuelve algo de las que quedan (no contestado)."""
+    from models import db
+    g = _build_toy_graph(db)
+
+    asked = {1}
+    nxt = g.get_next_question(
+        last_qid=1,
+        asked_ids=asked,
+        available_qids=[2, 3, 4, 5],
+        wrong_qids=[],
+    )
+    assert nxt in {2, 3, 4, 5}
+    assert nxt not in asked
+
+
+def test_cold_start_falls_back_when_last_qid_unknown(app):
+    """last_qid sin nodo en el grafo → fallback aleatorio de lo que quede."""
+    from models import db
+    g = _build_toy_graph(db)
+
+    nxt = g.get_next_question(
+        last_qid=999,            # no existe en el grafo
+        asked_ids=set(),
+        available_qids=[2, 3],
+        wrong_qids=[3],
+    )
+    assert nxt in {2, 3}
+
+
 def test_health_reports_no_negative_weights(app):
     from models import db, Question
     from graph_pipeline import rebuild_full

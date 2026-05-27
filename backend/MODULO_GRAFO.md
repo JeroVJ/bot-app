@@ -132,20 +132,33 @@ mano: 5 preguntas, 4 usuarios, 5 sesiones, con TABLA 1, TABLA 2 y los
 pesos Laplace esperados precalculados. Si cambias la fórmula del peso o
 el filtro, los tests tienen que actualizarse.
 
-## Bloque B — selección Dijkstra (EN CURSO, pausado 2026-05-15)
+## Bloque B — selección Dijkstra (IMPLEMENTADO)
 
-El peso Laplace está calculado y `get_shortest_path` ya funciona, pero
-`get_next_question` sigue usando ε-greedy sobre `p_transition` y
-`p_correct`. El siguiente paso es migrarlo a Dijkstra.
+`get_next_question` ya no usa ε-greedy. La selección es **determinista**
+(se eliminaron `EPSILON`, `W_TRANS`, `W_CORR`).
 
-**Decidido por el usuario:**
-- Sin ε-greedy: la selección es 100% determinista. Borrar `EPSILON`,
-  `W_TRANS`, `W_CORR`.
+**Política activa: "loop-back a la pregunta fallada".** Si el estudiante
+falló una pregunta y todavía no la ha acertado, Dijkstra traza el camino de
+menor peso (mayor probabilidad acumulada de acierto) desde donde está
+(`last_qid`) de vuelta hacia esa pregunta, y se devuelve el **primer salto
+no contestado** del camino. La idea es "dar la vuelta" por preguntas
+intermedias que preparan al estudiante para reintentar la fallada y esta vez
+acertarla. Si todo el camino ya se contestó salvo el objetivo, se cierra el
+bucle reintentando la pregunta fallada. Cae a un fallback aleatorio solo en
+cold-start (sin grafo, sin `last_qid`, o `last_qid` fuera del grafo) o si no
+hay camino a ninguna fallada.
 
-**Pendiente de decidir** (preguntar al retomar): cuál de las tres
-políticas de selección Dijkstra usar — vecino directo de menor peso /
-shortest-path lookahead al candidato más cercano / camino a un objetivo
-fijo. Ver detalle en `CLAUDE.md` sección "Bloque B".
+El call site (`quiz_routes.py`) calcula `wrong_qids` = preguntas falladas y
+aún no acertadas en la sesión, en orden cronológico, y las pasa al engine.
+El objetivo del loop-back es la más reciente que sea alcanzable.
+
+**Política alternativa (opción B, dejada COMENTADA):** "shortest-path
+lookahead" — para cada candidato no contestado, distancia Dijkstra desde
+`last_qid`; se elige el más cercano y se devuelve el primer salto. Ver
+`graph_engine.py`, método comentado `_next_lookahead`.
+
+Tests: `test_loopback_*` y `test_cold_start_*` en
+`tests/test_graph_pipeline.py`.
 
 ## Otras limitaciones
 

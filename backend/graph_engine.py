@@ -15,9 +15,20 @@ Each directed edge  Y → X  carries:
                    mantenida solo para visualización)
   - n_transitions, n_correct : raw counts (= total_transiciones, total_correctas)
 
-La selección actual (get_next_question) usa ε-greedy con un score derivado
-de p_transition y p_correct. La transición a selección por shortest-path
-sobre 'weight' es trabajo del Bloque B.
+Selección de la siguiente pregunta (get_next_question), Bloque B:
+
+  Política ACTIVA — "loop-back a la pregunta fallada". Si el estudiante
+  falló una pregunta, Dijkstra traza el camino de menor peso (= mayor
+  probabilidad acumulada de acierto) desde donde está de vuelta hacia esa
+  pregunta fallada, y devolvemos el PRIMER salto del camino. La intención
+  es "dar la vuelta" por preguntas intermedias que lo preparan para
+  reintentar la fallada y esta vez acertarla. Es determinista (sin ε-greedy);
+  solo cae a un fallback aleatorio en cold-start o si no hay camino.
+
+  Política ALTERNATIVA (opción B, dejada COMENTADA) — "shortest-path
+  lookahead": para cada candidato no contestado, distancia Dijkstra desde
+  last_qid; se elige el más cercano y se devuelve el primer salto. Ver el
+  bloque comentado en get_next_question / _next_lookahead.
 """
 import random
 import numpy as np
@@ -34,14 +45,6 @@ except ImportError:
 # With random selection across ~500 questions, most Y→X pairs appear only once —
 # setting this to 1 keeps all observed transitions and gives a fully cross-theme graph.
 MIN_TRANSITIONS = 1
-
-# Epsilon-greedy exploration probability
-EPSILON = 0.15
-
-# Weight for p_correct when scoring candidate next questions
-# score = W_TRANS * p_transition + W_CORR * p_correct
-W_TRANS = 0.70
-W_CORR  = 0.30
 
 
 class QuizGraph:
@@ -124,44 +127,98 @@ class QuizGraph:
     # Next-question selection (no IRT)
     # ------------------------------------------------------------------
 
-    def get_next_question(self, last_qid, asked_ids, available_qids, performance=0.5):
+    def get_next_question(self, last_qid, asked_ids, available_qids,
+                          performance=0.5, wrong_qids=None):
         """
-        Select the next question to present.
+        Selecciona la siguiente pregunta — política "loop-back a la fallada".
 
-        Strategy:
-          1. With probability EPSILON  → random choice (exploration)
-          2. If last_qid has outgoing edges in the graph:
-               score each candidate = W_TRANS * p_transition + W_CORR * p_correct
-               return the highest-scored candidate not yet asked
-          3. Fallback → random choice from remaining questions
+        wrong_qids: lista de question_ids que el estudiante falló y todavía no
+            ha acertado, en orden cronológico (la más reciente al final).
+
+        Estrategia (determinista):
+          1. Cold-start (sin grafo, sin last_qid, o last_qid fuera del grafo)
+             → elección aleatoria de las preguntas que quedan.
+          2. Si hay una pregunta fallada alcanzable desde last_qid, Dijkstra
+             traza el camino de menor peso last_qid → fallada y se devuelve el
+             primer salto NO contestado (preparación). Si todo el camino ya se
+             contestó salvo el objetivo, se cierra el bucle reintentando la
+             pregunta fallada.
+          3. Si no hay fallada con camino → fallback aleatorio de lo que quede.
+
+        El parámetro `performance` queda por compatibilidad de firma; no se usa.
         """
         asked_set = set(asked_ids)
         remaining = [q for q in available_qids if q not in asked_set]
-        if not remaining:
+
+        # 1. Cold-start / sin información de grafo para last_qid.
+        if self.G is None or last_qid is None or last_qid not in self.G:
+            return random.choice(remaining) if remaining else None
+
+        # 2. Loop-back Dijkstra hacia la pregunta fallada.
+        target = self._pick_loopback_target(last_qid, wrong_qids)
+        if target is not None:
+            try:
+                path = nx.shortest_path(self.G, source=last_qid,
+                                        target=target, weight='weight')
+            except (nx.NetworkXNoPath, nx.NodeNotFound):
+                path = None
+            if path and len(path) >= 2:
+                # Primer salto nuevo que prepara para reintentar la fallada.
+                for nxt in path[1:]:
+                    if nxt not in asked_set:
+                        return nxt
+                # Todo el camino ya fue contestado: cerrar el bucle reintentando
+                # la pregunta fallada.
+                return target
+
+        # 3. Sin fallada alcanzable → fallback.
+        return random.choice(remaining) if remaining else None
+
+    def _pick_loopback_target(self, last_qid, wrong_qids):
+        """
+        Elige a qué pregunta fallada volver: la más reciente (último elemento
+        de wrong_qids) que sea un nodo distinto de last_qid y alcanzable en el
+        grafo desde last_qid.
+        """
+        if not wrong_qids or self.G is None:
             return None
+        for q in reversed(list(wrong_qids)):
+            if q != last_qid and q in self.G and nx.has_path(self.G, last_qid, q):
+                return q
+        return None
 
-        # Exploration
-        if random.random() < EPSILON or self.G is None:
-            return random.choice(remaining)
-
-        # Graph-guided selection
-        if last_qid and last_qid in self.G:
-            successors = [
-                (v, data)
-                for _, v, data in self.G.out_edges(last_qid, data=True)
-                if v in remaining
-            ]
-            if successors:
-                scored = [
-                    (qid, W_TRANS * d.get('p_transition', 0.0)
-                          + W_CORR  * d.get('p_correct',    0.0))
-                    for qid, d in successors
-                ]
-                scored.sort(key=lambda x: x[1], reverse=True)
-                return scored[0][0]
-
-        # Fallback
-        return random.choice(remaining)
+    # ------------------------------------------------------------------
+    # OPCIÓN B (alternativa, DEJADA COMENTADA) — shortest-path lookahead
+    # ------------------------------------------------------------------
+    # Para activarla, reemplazar el cuerpo de get_next_question por una llamada
+    # a _next_lookahead (y quitar la política loop-back de arriba).
+    #
+    # def _next_lookahead(self, last_qid, asked_ids, available_qids):
+    #     """
+    #     Para cada candidato X no contestado, distancia Dijkstra desde last_qid.
+    #     Se elige el X de menor distancia (mayor probabilidad acumulada de
+    #     acierto) y se devuelve el PRIMER salto del camino hacia él. Aprovecha
+    #     transitividad cuando (last_qid → X) directo no existe pero hay un
+    #     camino intermedio.
+    #     """
+    #     asked_set = set(asked_ids)
+    #     remaining = [q for q in available_qids if q not in asked_set]
+    #     if not remaining:
+    #         return None
+    #     if self.G is None or last_qid is None or last_qid not in self.G:
+    #         return random.choice(remaining)
+    #
+    #     # Distancias de last_qid a todos los nodos alcanzables (un solo Dijkstra).
+    #     dist, paths = nx.single_source_dijkstra(self.G, last_qid, weight='weight')
+    #     best_qid, best_dist = None, float('inf')
+    #     for x in remaining:
+    #         d = dist.get(x)
+    #         if d is not None and d < best_dist:
+    #             best_qid, best_dist = x, d
+    #     if best_qid is None:
+    #         return random.choice(remaining)        # ningún candidato alcanzable
+    #     path = paths[best_qid]                      # last_qid → ... → best_qid
+    #     return path[1] if len(path) >= 2 else best_qid
 
     # ------------------------------------------------------------------
     # Status / introspection
