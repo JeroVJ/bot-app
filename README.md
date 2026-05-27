@@ -284,13 +284,37 @@ vercel --prod
 ### Backend
 ```bash
 cd backend
-pytest
+source venv/bin/activate
+python -m pytest tests/ -v
 ```
+
+`tests/test_graph_pipeline.py` cubre el pipeline de la red bayesiana
+end-to-end con un dataset de juguete (`tests/fixtures/toy_dataset.py`):
+TABLA 1 → TABLA 2 → pesos Laplace → grafo, el filtro de primer intento, y
+la selección por Dijkstra "loop-back" (`get_next_question`). Si tocas el
+cálculo del peso, el filtro o la política de selección, hay que actualizar
+los valores esperados del fixture.
+
+### Verificación end-to-end del loop-back (red bayesiana)
+
+Script reproducible que ejercita las rutas reales de `quiz_routes.py` vía
+test client, sobre una BD sqlite temporal (no toca producción). Imprime los
+pesos de las aristas, el camino de Dijkstra de vuelta a la pregunta fallada
+y demuestra el cierre del bucle:
+
+```bash
+cd backend
+source venv/bin/activate
+python verify_loopback.py
+```
+
+Úsalo para confirmar que `/api/quiz/next` selecciona con el grafo y **no**
+devuelve preguntas al azar.
 
 ### Frontend
 ```bash
 cd frontend
-npm test
+npm test    # placeholder de CRA; no hay suite propia todavía
 ```
 
 ## 🔒 Seguridad

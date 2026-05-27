@@ -233,10 +233,27 @@ export FLASK_ENV=development
 python app.py
 ```
 
-### Ejecutar tests (si los hay)
+### Ejecutar tests
 ```bash
-pytest
+source venv/bin/activate
+python -m pytest tests/ -v
 ```
+
+`tests/test_graph_pipeline.py` valida el pipeline de la red bayesiana
+(TABLA 1 → TABLA 2 → pesos Laplace → grafo) y la selección Dijkstra
+"loop-back" en `graph_engine.get_next_question`, contra el dataset de
+juguete `tests/fixtures/toy_dataset.py`. Ver `MODULO_GRAFO.md`.
+
+### Verificación end-to-end del loop-back
+```bash
+source venv/bin/activate
+python verify_loopback.py
+```
+
+Ejercita las rutas reales (`/api/quiz/start|answer|next`) vía test client
+sobre una BD sqlite temporal. Imprime los pesos de las aristas, el camino
+Dijkstra de vuelta a la pregunta fallada y el cierre del bucle. Sirve para
+confirmar que `/next` usa el grafo y no devuelve preguntas al azar.
 
 ## Producción
 

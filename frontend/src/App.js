@@ -1,7 +1,6 @@
 import React from 'react';
 import { BrowserRouter as Router, Routes, Route, Navigate } from 'react-router-dom';
 import { AuthProvider, useAuth } from './context/AuthContext';
-import { ThemeProvider } from './context/ThemeContext';
 import Login from './pages/Login';
 import Register from './pages/Register';
 import QuizPage from './pages/QuizPage';
@@ -13,8 +12,8 @@ import { AppLayout } from './components/Layout';
 function ProtectedRoute({ children, requiredRole }) {
   const { user, loading } = useAuth();
   if (loading) return (
-    <div className="flex items-center justify-center h-screen bg-zinc-950">
-      <div className="animate-spin rounded-full h-6 w-6 border-2 border-zinc-700 border-t-blue-500" />
+    <div className="flex items-center justify-center h-screen bg-canvas">
+      <div className="h-6 w-6 animate-spin rounded-full border-2 border-line-strong border-t-accent" />
     </div>
   );
   if (!user) return <Navigate to="/login" replace />;
@@ -32,10 +31,9 @@ function HomeRedirect() {
 
 function App() {
   return (
-    <ThemeProvider>
-      <Router>
-        <AuthProvider>
-          <Routes>
+    <Router>
+      <AuthProvider>
+        <Routes>
             <Route path="/" element={<HomeRedirect />} />
             <Route path="/login" element={<Login />} />
             <Route path="/register" element={<Register />} />
@@ -60,10 +58,9 @@ function App() {
               </ProtectedRoute>
             } />
             <Route path="*" element={<Navigate to="/" replace />} />
-          </Routes>
-        </AuthProvider>
-      </Router>
-    </ThemeProvider>
+        </Routes>
+      </AuthProvider>
+    </Router>
   );
 }
 

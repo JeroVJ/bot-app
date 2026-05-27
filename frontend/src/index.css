@@ -2,104 +2,101 @@
 @tailwind components;
 @tailwind utilities;
 
-@import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap');
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap');
+
+/* ============================================================
+   Design tokens — single light theme, OKLCH.
+   Neutros tintados levemente hacia el hue del acento (270).
+   See DESIGN.md for the full rationale.
+   ============================================================ */
+:root {
+  /* Surfaces */
+  --canvas: oklch(0.975 0.004 270);
+  --surface: oklch(0.995 0.002 270);
+  --sunken: oklch(0.955 0.005 270);
+  --hover: oklch(0.5 0.02 270 / 0.05);
+
+  /* Borders */
+  --line: oklch(0.9 0.007 270);
+  --line-strong: oklch(0.85 0.009 270);
+
+  /* Text */
+  --ink: oklch(0.27 0.012 270);
+  --body: oklch(0.4 0.01 270);
+  --muted: oklch(0.55 0.012 270);
+  --faint: oklch(0.68 0.01 270);
+
+  /* Accent (índigo) */
+  --accent: oklch(0.52 0.17 275);
+  --accent-hover: oklch(0.47 0.17 275);
+  --accent-soft: oklch(0.95 0.035 275);
+  --accent-ink: oklch(0.45 0.17 275);
+
+  /* Semantic */
+  --success: oklch(0.55 0.13 155);
+  --success-soft: oklch(0.95 0.04 155);
+  --success-ink: oklch(0.48 0.13 155);
+  --danger: oklch(0.55 0.2 25);
+  --danger-soft: oklch(0.95 0.045 25);
+  --danger-ink: oklch(0.51 0.2 25);
+  --warning: oklch(0.68 0.13 70);
+  --warning-soft: oklch(0.95 0.05 75);
+  --warning-ink: oklch(0.52 0.12 65);
+}
 
 * { box-sizing: border-box; margin: 0; padding: 0; }
 
+html, body { height: 100%; }
+
 body {
   font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
-  background-color: #09090b;
-  color: #fafafa;
+  font-feature-settings: 'cv11', 'ss01';
+  font-size: 14px;
+  background-color: var(--canvas);
+  color: var(--body);
   -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
 }
 
-::-webkit-scrollbar { width: 6px; height: 6px; }
+/* Scrollbar */
+::-webkit-scrollbar { width: 10px; height: 10px; }
 ::-webkit-scrollbar-track { background: transparent; }
-::-webkit-scrollbar-thumb { background: #3f3f46; border-radius: 3px; }
-::-webkit-scrollbar-thumb:hover { background: #52525b; }
+::-webkit-scrollbar-thumb {
+  background: var(--line-strong);
+  border-radius: 6px;
+  border: 3px solid var(--canvas);
+}
+::-webkit-scrollbar-thumb:hover { background: var(--faint); }
 
-/* MathJax overrides */
-.MathJax { color: #fafafa !important; }
+/* Selection */
+::selection { background: var(--accent-soft); color: var(--accent-ink); }
 
-/* Quiz question HTML — list markers must be restored (Tailwind preflight removes them) */
-.question-html ol { list-style: lower-alpha; padding-left: 1.5rem; }
-.question-html ul { list-style: disc; padding-left: 1.5rem; }
-.question-html h1, .question-html h2, .question-html h3 { color: #fafafa; margin-bottom: 0.5rem; }
-.question-html p { color: #e4e4e7; line-height: 1.6; }
-.question-html strong { color: #fafafa; font-weight: 600; }
-.question-html li { color: #e4e4e7; margin-bottom: 0.25rem; line-height: 1.6; }
+/* Focus-visible default for keyboard users */
+:focus-visible { outline: none; }
 
 /* ============================================================
-   LIGHT MODE OVERRIDES
-   When `dark` class is absent from <html>, override zinc dark
-   colors with their light equivalents.
+   Quiz question HTML — list markers must be restored
+   (Tailwind preflight removes them) and typeset for reading.
    ============================================================ */
+.question-html { line-height: 1.65; }
+.question-html ol { list-style: lower-alpha; padding-left: 1.5rem; margin-top: 0.5rem; }
+.question-html ul { list-style: disc; padding-left: 1.5rem; margin-top: 0.5rem; }
+.question-html h1, .question-html h2, .question-html h3 { color: var(--ink); margin-bottom: 0.5rem; font-weight: 600; }
+.question-html p { color: inherit; line-height: 1.65; }
+.question-html p + p { margin-top: 0.5rem; }
+.question-html strong { color: var(--ink); font-weight: 600; }
+.question-html li { margin-bottom: 0.25rem; line-height: 1.6; }
 
-html:not(.dark) body {
-  background-color: #fafafa;
-  color: #18181b;
+.MathJax { color: inherit !important; }
+
+/* Tabular figures helper for data-dense numbers */
+.tnum { font-variant-numeric: tabular-nums; }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
 }
-
-html:not(.dark) ::-webkit-scrollbar-thumb { background: #d4d4d8; }
-html:not(.dark) ::-webkit-scrollbar-thumb:hover { background: #a1a1aa; }
-
-/* Backgrounds */
-html:not(.dark) .bg-zinc-950 { background-color: #fafafa !important; }
-html:not(.dark) .bg-zinc-900 { background-color: #f4f4f5 !important; }
-html:not(.dark) .bg-zinc-900\/50 { background-color: rgba(244,244,245,0.5) !important; }
-html:not(.dark) .bg-zinc-800 { background-color: #e4e4e7 !important; }
-html:not(.dark) .bg-zinc-800\/60 { background-color: rgba(228,228,231,0.6) !important; }
-html:not(.dark) .bg-zinc-800\/40 { background-color: rgba(228,228,231,0.4) !important; }
-html:not(.dark) .bg-zinc-700 { background-color: #d4d4d8 !important; }
-html:not(.dark) .bg-zinc-700\/50 { background-color: rgba(212,212,216,0.5) !important; }
-html:not(.dark) .bg-zinc-700\/30 { background-color: rgba(212,212,216,0.3) !important; }
-
-/* Borders */
-html:not(.dark) .border-zinc-900 { border-color: #e4e4e7 !important; }
-html:not(.dark) .border-zinc-800 { border-color: #d4d4d8 !important; }
-html:not(.dark) .border-zinc-700 { border-color: #a1a1aa !important; }
-html:not(.dark) .border-zinc-600 { border-color: #71717a !important; }
-
-/* Text */
-html:not(.dark) .text-zinc-100 { color: #18181b !important; }
-html:not(.dark) .text-zinc-200 { color: #27272a !important; }
-html:not(.dark) .text-zinc-300 { color: #3f3f46 !important; }
-html:not(.dark) .text-zinc-400 { color: #52525b !important; }
-html:not(.dark) .text-zinc-500 { color: #71717a !important; }
-html:not(.dark) .text-zinc-600 { color: #52525b !important; }
-
-/* Hover */
-html:not(.dark) .hover\:bg-zinc-800:hover { background-color: #e4e4e7 !important; }
-html:not(.dark) .hover\:bg-zinc-800\/60:hover { background-color: rgba(228,228,231,0.6) !important; }
-html:not(.dark) .hover\:bg-zinc-700:hover { background-color: #d4d4d8 !important; }
-html:not(.dark) .hover\:text-zinc-300:hover { color: #3f3f46 !important; }
-html:not(.dark) .hover\:text-zinc-100:hover { color: #18181b !important; }
-html:not(.dark) .hover\:border-zinc-600:hover { border-color: #71717a !important; }
-
-/* Placeholder */
-html:not(.dark) .placeholder\:text-zinc-500::placeholder { color: #71717a !important; }
-html:not(.dark) .placeholder\:text-zinc-600::placeholder { color: #52525b !important; }
-
-/* Focus */
-html:not(.dark) .focus\:border-zinc-600:focus { border-color: #71717a !important; }
-
-/* Gradients (Login/Register) */
-html:not(.dark) .from-zinc-950 { --tw-gradient-from: #fafafa !important; }
-html:not(.dark) .via-zinc-900 { --tw-gradient-via: #f4f4f5 !important; }
-html:not(.dark) .to-zinc-950 { --tw-gradient-to: #fafafa !important; }
-
-/* MathJax in light mode */
-html:not(.dark) .MathJax { color: #18181b !important; }
-
-/* Question HTML in light mode */
-html:not(.dark) .question-html h1,
-html:not(.dark) .question-html h2,
-html:not(.dark) .question-html h3 { color: #18181b !important; }
-html:not(.dark) .question-html p { color: #3f3f46 !important; }
-html:not(.dark) .question-html strong { color: #18181b !important; }
-html:not(.dark) .question-html li { color: #3f3f46 !important; }
-html:not(.dark) .question-html ol,
-html:not(.dark) .question-html ul { color: #3f3f46 !important; }
-
-/* Divide */
-html:not(.dark) .divide-zinc-800 > :not([hidden]) ~ :not([hidden]) { border-color: #e4e4e7 !important; }

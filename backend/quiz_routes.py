@@ -491,6 +491,11 @@ def get_next_adaptive():
 
         # Use graph to select next question
         from graph_engine import quiz_graph
+        # Bajo gunicorn el grafo NO se construye al arrancar (eso solo pasa en
+        # `python app.py`). Construirlo lazy aquí evita que /next caiga al
+        # fallback aleatorio en el primer request de cada worker.
+        if quiz_graph.G is None:
+            quiz_graph.build(db, Question)
         next_qid = quiz_graph.get_next_question(
             last_qid=last_qid,
             asked_ids=set(asked_ids),
