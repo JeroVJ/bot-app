@@ -139,7 +139,7 @@ def test_weights_are_laplace_smoothed_and_nonneg(app):
 def test_zero_correct_does_not_blow_up(app):
     """
     Casos con c=0 (p=0) son los que rompen Dijkstra sin Laplace.
-    Verificamos que (4,5) y (3,4) — ambos con 0 aciertos — tienen peso finito.
+    En el fixture expandido (3,4) y (2,4) son las únicas aristas con 0 aciertos.
     """
     from models import db, QuestionTransition
     from graph_pipeline import rebuild_full
@@ -147,7 +147,7 @@ def test_zero_correct_does_not_blow_up(app):
     _seed_toy_data(db)
     rebuild_full(db)
 
-    for pair in [(4, 5), (3, 4)]:
+    for pair in [(3, 4), (2, 4)]:
         t = QuestionTransition.query.filter_by(
             question_from_id=pair[0], question_to_id=pair[1]
         ).first()

@@ -162,14 +162,29 @@ def ingest_session(db, session_id):
     db.session.commit()
 
     # Invalida grafo en memoria del worker actual: se reconstruye lazy al
-    # próximo request a un endpoint que use get_graph().
-    try:
-        from graph_engine import quiz_graph
-        quiz_graph.G = None
-    except Exception:
-        pass
+    # próximo request a un endpoint que use get_graph(). También elimina el
+    # pickle en disco (Tarea 5) para que otros workers no carguen estado
+    # stale en su próximo arranque/load.
+    _invalidate_graph_cache()
 
     return inserted
+
+
+def _invalidate_graph_cache():
+    """Borra el grafo en memoria + el pickle del disco si existe.
+
+    No toca el pickle en testing — los tests usan sqlite in-memory y no deben
+    contaminar el pickle compartido de instance/."""
+    try:
+        from graph_engine import quiz_graph, DEFAULT_GRAPH_PATH, _in_testing
+        quiz_graph.G = None
+        if _in_testing():
+            return
+        import os
+        if os.path.exists(DEFAULT_GRAPH_PATH):
+            os.remove(DEFAULT_GRAPH_PATH)
+    except Exception:
+        pass
 
 
 def _refresh_out_stats(db, from_ids):
@@ -308,12 +323,8 @@ def rebuild_full(db):
 
     db.session.commit()
 
-    # Invalida cache en memoria
-    try:
-        from graph_engine import quiz_graph
-        quiz_graph.G = None
-    except Exception:
-        pass
+    # Invalida grafo en memoria + pickle en disco (Tarea 5).
+    _invalidate_graph_cache()
 
     return {
         'answers_processed': len(rows),

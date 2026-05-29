@@ -180,6 +180,8 @@ def get_question_html(pregunta_data):
         print(f"Error converting question to HTML: {str(e)}")
         return f"<p>Error al cargar pregunta: {str(e)}</p>"
 
-# Cargar preguntas al importar (rápido porque no convierte a HTML)
-Preguntas = load_preguntas_from_latex("Preguntas.tex")
+# Cargar preguntas al importar (rápido porque no convierte a HTML).
+# Banco activo: questions_new.tex (1100 preguntas, IDs 1..1100 con tres
+# IDs renumerados a 1101-1103 para resolver duplicados originales en 10/16/846).
+Preguntas = load_preguntas_from_latex("questions_new.tex")
 print(f"Loaded {len(Preguntas)} questions (lazy conversion)")

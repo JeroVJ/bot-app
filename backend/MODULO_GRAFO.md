@@ -160,11 +160,21 @@ lookahead" — para cada candidato no contestado, distancia Dijkstra desde
 Tests: `test_loopback_*` y `test_cold_start_*` en
 `tests/test_graph_pipeline.py`.
 
+## Persistencia del grafo en disco (Tarea 5)
+
+`QuizGraph.build()` vuelca un pickle a `backend/instance/quiz_graph.pkl`
+(escritura atómica `tmp` + `rename`). En el próximo arranque de un worker,
+`graph_routes.get_graph()` intenta `QuizGraph.load()` antes de reconstruir,
+así que sólo el primer worker que arranca tras un `rebuild_full` paga el
+costo (subsegundos, pero evita el round-trip a la BD para cada worker).
+
+Cualquier operación que muta TABLA 1/TABLA 2 (`ingest_session`,
+`rebuild_full`) llama a `_invalidate_graph_cache()` para borrar el pickle
+del disco — así otros workers no levantan estado stale en su próximo
+arranque.
+
 ## Otras limitaciones
 
-- El grafo se reconstruye en memoria por cada worker de gunicorn. Para
-  proyectos grandes podría serializarse a pickle. Hoy no se justifica
-  (rebuild < 1s con 3000 sesiones).
 - `QuestionOutStats` se mantiene solo para que la visualización del
   `TeacherDashboard` pueda mostrar `p_transition`. No participa del
   cálculo del peso.

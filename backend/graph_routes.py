@@ -13,16 +13,20 @@ def check_teacher_role():
 
 def get_graph():
     """
-    Return the quiz_graph singleton, auto-building it from QuestionTransition
-    if it hasn't been built in this worker process yet.
+    Return the quiz_graph singleton.
 
-    Gunicorn spawns multiple worker processes; each has its own in-memory
-    quiz_graph. This ensures every worker can serve graph data without
-    requiring a manual /rebuild call after simulation.
+    Estrategia (Tarea 5 — grafo persistido en disco):
+      1. Si G ya está en memoria del worker, devolverlo.
+      2. Intentar cargar el pickle de disco — barato, evita reconstruir.
+      3. Como último recurso, reconstruir desde QuestionTransition (que
+         también vuelca el pickle al final).
     """
     from graph_engine import quiz_graph
-    if not quiz_graph.G:
-        quiz_graph.build(db, Question)
+    if quiz_graph.G is not None:
+        return quiz_graph
+    if quiz_graph.load():
+        return quiz_graph
+    quiz_graph.build(db, Question)
     return quiz_graph
 
 

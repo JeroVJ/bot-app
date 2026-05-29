@@ -30,6 +30,8 @@ Selección de la siguiente pregunta (get_next_question), Bloque B:
   last_qid; se elige el más cercano y se devuelve el primer salto. Ver el
   bloque comentado en get_next_question / _next_lookahead.
 """
+import os
+import pickle
 import random
 import numpy as np
 from collections import defaultdict
@@ -45,6 +47,25 @@ except ImportError:
 # With random selection across ~500 questions, most Y→X pairs appear only once —
 # setting this to 1 keeps all observed transitions and gives a fully cross-theme graph.
 MIN_TRANSITIONS = 1
+
+# Default path para serialización en disco (Tarea 5). instance/ existe junto a
+# la BD sqlite y queda fuera del repo por .gitignore en proyectos Flask.
+DEFAULT_GRAPH_PATH = os.path.join(
+    os.path.dirname(os.path.abspath(__file__)), 'instance', 'quiz_graph.pkl'
+)
+
+
+def _in_testing():
+    """True si corremos dentro de pytest (PYTEST_CURRENT_TEST se setea por test)
+    o si la Flask app activa tiene TESTING=True. Evita que tests con sqlite
+    in-memory escriban su grafo de juguete sobre el pickle real."""
+    if os.environ.get('PYTEST_CURRENT_TEST'):
+        return True
+    try:
+        from flask import current_app
+        return bool(current_app.config.get('TESTING'))
+    except Exception:
+        return False
 
 
 class QuizGraph:
@@ -121,7 +142,63 @@ class QuizGraph:
         self._transition_rows_used = len(transitions)
         print(f"Graph built: {self._node_count} nodes, {self._edge_count} edges "
               f"from {self._transition_rows_used} transition rows.")
+        # Persistir a disco (Tarea 5). Falla silenciosa si no se puede escribir.
+        # No persistir en testing: los tests reconstruyen sobre sqlite in-memory
+        # y no deben sobrescribir el pickle compartido de instance/.
+        if not _in_testing():
+            try:
+                self.save()
+            except Exception as e:
+                print(f"WARNING: graph pickle no se pudo guardar: {e}")
         return True
+
+    # ------------------------------------------------------------------
+    # Serialización a disco (Tarea 5)
+    # ------------------------------------------------------------------
+
+    def save(self, path=DEFAULT_GRAPH_PATH):
+        """
+        Serializa el grafo a pickle. Guarda G más los contadores de status
+        para que un proceso que cargue desde disco no tenga que reconstruir.
+        """
+        if self.G is None:
+            raise RuntimeError("No graph to save (build it first).")
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        payload = {
+            'G': self.G,
+            'node_count': self._node_count,
+            'edge_count': self._edge_count,
+            'transition_rows_used': self._transition_rows_used,
+        }
+        # Escritura atómica: tmp + rename para no dejar pickle corrupto
+        # si el proceso se mata a la mitad.
+        tmp = path + '.tmp'
+        with open(tmp, 'wb') as f:
+            pickle.dump(payload, f, protocol=pickle.HIGHEST_PROTOCOL)
+        os.replace(tmp, path)
+        return path
+
+    def load(self, path=DEFAULT_GRAPH_PATH):
+        """
+        Carga el grafo serializado. True si tuvo éxito, False si el archivo
+        no existe o está corrupto.
+        """
+        if not os.path.exists(path):
+            return False
+        try:
+            with open(path, 'rb') as f:
+                payload = pickle.load(f)
+            self.G = payload['G']
+            self._node_count = payload.get('node_count',
+                                           self.G.number_of_nodes())
+            self._edge_count = payload.get('edge_count',
+                                           self.G.number_of_edges())
+            self._transition_rows_used = payload.get('transition_rows_used', 0)
+            return True
+        except Exception as e:
+            print(f"WARNING: graph pickle corrupto en {path}: {e}")
+            self.G = None
+            return False
 
     # ------------------------------------------------------------------
     # Next-question selection (no IRT)
