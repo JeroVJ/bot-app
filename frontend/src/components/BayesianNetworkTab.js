@@ -1055,9 +1055,9 @@ const BayesianNetworkTab = () => {
   const handleSeed = async () => {
     setLoad('seed', true);
     setError('');
-    setSeedMsg('Generando datos simulados… puede tardar 1–2 minutos.');
+    setSeedMsg('Generando 15.000 sesiones simuladas… puede tardar 1–3 minutos.');
     try {
-      const res = await graphAPI.seedSimulation(3000);
+      const res = await graphAPI.seedSimulation(15000, true);
       setSeedMsg(res.data.message);
       setStatus(res.data.graph_status);
       if (res.data.graph_status.built) fetchVisualizations();
@@ -1080,6 +1080,26 @@ const BayesianNetworkTab = () => {
       setError(e.response?.data?.error || 'Error al reconstruir');
     } finally {
       setLoad('rebuild', false);
+    }
+  };
+
+  const handleReloadQuestions = async () => {
+    if (!window.confirm(
+      'Esto borra TODAS las transiciones del grafo (no toca respuestas reales) '
+      + 'y recarga el banco de preguntas desde el archivo .tex. Después tendrás '
+      + 'que correr "Simular datos" para repoblar el grafo. ¿Continuar?'
+    )) return;
+    setLoad('reload', true);
+    setError('');
+    setSeedMsg('Recargando banco de preguntas…');
+    try {
+      const res = await graphAPI.reloadQuestions();
+      setSeedMsg(res.data.message);
+    } catch (e) {
+      setError(e.response?.data?.error || 'Error al recargar el banco');
+      setSeedMsg('');
+    } finally {
+      setLoad('reload', false);
     }
   };
 
@@ -1125,6 +1145,11 @@ const BayesianNetworkTab = () => {
           )}
         </div>
         <div className="flex gap-2">
+          <button onClick={handleReloadQuestions} disabled={loading.reload}
+            className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-warning-soft text-warning-ink hover:brightness-95 disabled:opacity-40 transition-all">
+            <RefreshCw className={cn('w-3 h-3', loading.reload && 'animate-spin')} />
+            {loading.reload ? 'Recargando…' : 'Recargar banco'}
+          </button>
           <button onClick={handleSeed} disabled={loading.seed}
             className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-accent-soft text-accent-ink hover:brightness-95 disabled:opacity-40 transition-all">
             <Zap className="w-3 h-3" />

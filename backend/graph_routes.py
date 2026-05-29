@@ -72,7 +72,7 @@ def seed_simulation():
     Generate synthetic quiz sessions and rebuild the question transition graph.
 
     Body (JSON, all optional):
-      n_sessions : int   – number of sessions to simulate (default 3000, max 10000)
+      n_sessions : int   – number of sessions to simulate (default 15000, max 20000)
       force      : bool  – if true, delete previous simulation data and re-run
                            (only affects users with role='simulacion'; real
                            student data is preserved)
@@ -81,7 +81,7 @@ def seed_simulation():
         return jsonify({'error': 'Unauthorized'}), 403
 
     data       = request.get_json(force=True, silent=True) or {}
-    n_sessions = min(int(data.get('n_sessions', 3000)), 10000)
+    n_sessions = min(int(data.get('n_sessions', 15000)), 20000)
     force      = bool(data.get('force', False))
 
     try:
@@ -102,6 +102,77 @@ def seed_simulation():
             'answers_created':      answers,
             'transitions_created':  transitions,
             'graph_status':         get_graph().get_status(),
+        }), 200
+
+    except Exception as e:
+        db.session.rollback()
+        import traceback
+        traceback.print_exc()
+        return jsonify({'error': str(e)}), 500
+
+
+@graph_bp.route('/reload-questions', methods=['POST'])
+@jwt_required()
+def reload_questions():
+    """
+    Drop la tabla `questions` + tablas derivadas (RawTransition,
+    QuestionTransition, QuestionOutStats) + sesiones simuladas, y recargar
+    el banco desde el archivo .tex configurado en preguntas_loader_simple.py
+    (hoy: questions_new.tex, 1100 preguntas).
+
+    Idempotente. NO toca sesiones ni answers de estudiantes reales, pero
+    cualquier transición derivada se borra — habrá que correr seed-simulation
+    o esperar a que estudiantes reales contesten para repoblar el grafo.
+
+    Necesario tras un cambio de banco porque init_db.py solo carga si la
+    tabla está vacía.
+    """
+    if not check_teacher_role():
+        return jsonify({'error': 'Unauthorized'}), 403
+
+    try:
+        import json
+        from models import (Question, RawTransition, QuestionTransition,
+                            QuestionOutStats)
+        from preguntas_loader_simple import Preguntas
+
+        before = Question.query.count()
+
+        # Borrar tablas derivadas antes que questions para evitar dejar
+        # referencias colgando (no hay FK pero sí índices y semántica).
+        RawTransition.query.delete(synchronize_session=False)
+        QuestionTransition.query.delete(synchronize_session=False)
+        QuestionOutStats.query.delete(synchronize_session=False)
+        Question.query.delete(synchronize_session=False)
+        db.session.commit()
+
+        # Recargar desde el dict que preguntas_loader_simple parseó al importar
+        loaded = 0
+        for qid, data in Preguntas.items():
+            db.session.add(Question(
+                question_id=qid,
+                theme=data['tema'],
+                difficulty=data['dif'],
+                correct_answer=data['res'][0] if data['res'] else 'a',
+                week=data['week'],
+                content=json.dumps(data),
+            ))
+            loaded += 1
+            if loaded % 200 == 0:
+                db.session.commit()
+        db.session.commit()
+
+        # Invalida grafo en memoria + pickle: la próxima query reconstruye
+        # desde cero (sin transiciones, vacío hasta nueva simulación).
+        from graph_pipeline import _invalidate_graph_cache
+        _invalidate_graph_cache()
+
+        return jsonify({
+            'message': f'Banco recargado: {before} → {loaded} preguntas. '
+                       f'Tablas de transiciones vaciadas. Corre seed-simulation '
+                       f'para repoblar el grafo.',
+            'questions_before': before,
+            'questions_after':  loaded,
         }), 200
 
     except Exception as e:

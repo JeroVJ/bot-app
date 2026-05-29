@@ -10,7 +10,7 @@ Two-tier app for a Spanish-language math/logic quiz course:
 - `frontend/` — React 18 SPA (CRA + Tailwind, dark-themed dashboard)
 - `docker-compose.yml` — local PostgreSQL + Adminer for dev
 
-Questions live in `backend/Preguntas.tex` (LaTeX). On `init_db.py` they are parsed and persisted into the `questions` table; their original LaTeX body is JSON-encoded into `Question.content` and rendered to HTML lazily on each request.
+Questions live in `backend/questions_new.tex` (LaTeX, 1100 preguntas — banco activo desde 2026-05-29; `Preguntas.tex` quedó como histórico de 699). El loader (`preguntas_loader_simple.py`) tiene el path hardcodeado al final del archivo. Los IDs originales 10, 16 y 846 estaban duplicados en `questions_new.tex` y se renumeraron a 1101-1103 para no perder contenido; los slots 84, 85 y 913 quedan vacíos. `init_db.py` parsea el archivo y persiste cada pregunta en la tabla `questions`; el body LaTeX se serializa como JSON en `Question.content` y se renderiza a HTML lazy en cada request.
 
 ## Commands
 
@@ -21,7 +21,7 @@ cd backend
 source venv/bin/activate
 pip install -r requirements.txt
 
-# Initialize schema, seed admin/test users, load Preguntas.tex → questions table
+# Initialize schema, seed admin/test users, load questions_new.tex → questions table
 python init_db.py
 
 # Dev server (binds 0.0.0.0:5000, debug=True)
@@ -62,7 +62,7 @@ cd backend && source venv/bin/activate
 python -m pytest tests/ -v
 ```
 
-`tests/test_graph_pipeline.py` cubre el pipeline de grafo end-to-end con un dataset de juguete calculado a mano en `tests/fixtures/toy_dataset.py` (5 preguntas, 4 usuarios, 5 sesiones). Si tocas el cálculo del peso, el filtro de primer intento o el agregado, los valores esperados en el fixture tienen que actualizarse.
+`tests/test_graph_pipeline.py` cubre el pipeline de grafo end-to-end con un dataset de juguete calculado a mano en `tests/fixtures/toy_dataset.py` (5 preguntas, 5 usuarios, 10 sesiones — 12 filas en TABLA 1, 7 pares únicos en TABLA 2). Si tocas el cálculo del peso, el filtro de primer intento o el agregado, los valores esperados en el fixture tienen que actualizarse.
 
 `npm test` no tiene suite — solo el placeholder de CRA.
 
@@ -98,8 +98,8 @@ Answer (con order_in_session)
 - **`QuestionTransition`** (`models.py`): agregado `(Y, X) → (total_transiciones, total_correctas, peso)` donde `peso = -ln((c+1)/(n+2))` con Laplace. Siempre `>= 0` y finito, sumable como peso de Dijkstra.
 - **`QuestionOutStats`**: legacy, solo para `p_transition` en visualización; NO participa del peso.
 - **`graph_engine.QuizGraph.build()`** carga `QuestionTransition` y agrega aristas con `weight=peso`, plus atributos secundarios `p_correct`, `p_transition`, `n_transitions`.
-- **`get_next_question()`** sigue siendo ε-greedy (`EPSILON=0.15`, score `0.7*p_transition + 0.3*p_correct`) — el cambio a shortest-path sobre `weight` es trabajo del Bloque B (en curso, ver más abajo).
-- **`get_shortest_path(src, tgt)`** envuelve `nx.shortest_path(..., weight='weight')`. Usado por `/api/graph/health`.
+- **`get_next_question()`** usa selección Dijkstra **"loop-back a la pregunta fallada"** (Bloque B, implementado — ver más abajo). Ya NO es ε-greedy; `EPSILON`/`W_TRANS`/`W_CORR` fueron eliminadas.
+- **`get_shortest_path(src, tgt)`** envuelve `nx.shortest_path(..., weight='weight')`. Usado por `/api/graph/health` y para introspección.
 
 Mantenimiento del grafo:
 
@@ -107,34 +107,75 @@ Mantenimiento del grafo:
 - **Rebuild completo** (manual): `graph_pipeline.rebuild_full(db)` borra TABLA 1 y TABLA 2 y las regenera desde cero leyendo todos los `Answer` de sesiones completadas. Endpoint: `POST /api/graph/rebuild-pipeline` (o el alias `reset-transitions`). El filtro de primer intento se aplica respetando el orden cronológico global por usuario.
 - **Simulación**: `simulation.py:run_simulation()` crea **un usuario sintético por sesión** (role `simulacion`, prefijo `sim_NNNNNNN`) — necesario para que el filtro de primer intento no descarte las transiciones cruzadas. `seed-simulation` con `force=True` borra solo sesiones/answers de usuarios `role='simulacion'`, **nunca** datos reales. Tras la simulación llama a `rebuild_full()`.
 
-**Multi-worker gotcha**: cada gunicorn worker tiene su propio `quiz_graph`. `graph_routes.get_graph()` reconstruye lazy desde la BD en el primer request. `ingest_session` y `rebuild_full` setean `quiz_graph.G = None` para forzar el rebuild en los demás workers en su próximo request. Si agregas un endpoint nuevo que toque el grafo, úsalo a través de `get_graph()`.
+**Multi-worker gotcha**: cada gunicorn worker tiene su propio `quiz_graph` en memoria, pero el grafo se persiste a `backend/instance/quiz_graph.pkl` después de cada `build()` (Tarea 5). `graph_routes.get_graph()` intenta primero `quiz_graph.load()` (pickle) antes de reconstruir desde la BD — solo el primer worker tras un rebuild paga el costo de DB. `ingest_session` y `rebuild_full` llaman a `_invalidate_graph_cache()`, que borra el pickle + marca `quiz_graph.G = None` para forzar el rebuild en los demás workers en su próximo request. En testing (PYTEST_CURRENT_TEST o app.config['TESTING']) el pickle no se toca, así los tests con sqlite in-memory no contaminan el pickle real. Si agregas un endpoint nuevo que toque el grafo, úsalo a través de `get_graph()`.
+
+**Gotcha del build bajo gunicorn (corregido 2026-05-27)**: `quiz_graph.build()` en `app.py` está dentro del bloque `if __name__ == '__main__'`, así que **solo corre con `python app.py` (dev), nunca bajo gunicorn**. Antes esto hacía que `POST /api/quiz/next` cayera al fallback aleatorio en producción hasta que algún endpoint `/api/graph/*` construyera el grafo. Fix: `quiz_routes.py` `/next` ahora hace `if quiz_graph.G is None: quiz_graph.build(db, Question)` antes de seleccionar. Requiere re-deploy a Railway para tomar efecto.
 
 **Migraciones de schema** (`init_db.py`): `db.create_all()` solo crea tablas nuevas. Las columnas agregadas a tablas existentes (`Answer.order_in_session`, `QuestionTransition.peso`) se aplican con `ALTER TABLE` defensivos en `_ensure_column()`. Idempotente — corre en cada arranque y no falla si ya están.
 
-### Bloque B — selección Dijkstra (EN CURSO, sesión pausada 2026-05-15)
+### Bloque B — selección Dijkstra (IMPLEMENTADO 2026-05-27)
 
-El Bloque A (TABLA 1 + TABLA 2 + pesos Laplace + tests + docs) está cerrado y los 8 tests de `tests/test_graph_pipeline.py` pasan. El siguiente paso es reemplazar la selección ε-greedy en `graph_engine.QuizGraph.get_next_question()` por una basada en Dijkstra sobre `weight`.
+`graph_engine.QuizGraph.get_next_question()` ya no usa ε-greedy. La selección
+es **determinista** y se eliminaron `EPSILON`, `W_TRANS`, `W_CORR`.
 
-**Decisiones ya tomadas por el usuario:**
-- **Sin exploración**: NO mantener ε-greedy. La selección es determinista 100% Dijkstra. Eliminar `EPSILON`, `W_TRANS`, `W_CORR` y el random fallback del cuerpo de `get_next_question`. Mantener solo el fallback random si el grafo no tiene info para `last_qid` (cold start: sesión sin respuestas previas, o `last_qid` sin out-edges).
+**Política elegida por el usuario: "loop-back a la pregunta fallada".** Si el
+estudiante falló una pregunta y aún no la ha acertado, Dijkstra traza el
+camino de menor peso (mayor probabilidad acumulada de acierto) desde
+`last_qid` de vuelta hacia esa pregunta, y se devuelve el **primer salto NO
+contestado** del camino — la idea es "dar la vuelta" por preguntas intermedias
+que preparan al estudiante para reintentar la fallada. Si todos los pasos
+intermedios ya se contestaron, se cierra el bucle reintentando la propia
+pregunta fallada. Fallback aleatorio solo en cold-start (sin grafo, sin
+`last_qid`, o `last_qid` fuera del grafo).
 
-**Pendiente de decidir antes de codear** (preguntar al retomar):
+Detalles de implementación:
+- `graph_engine.py` — `get_next_question(last_qid, asked_ids, available_qids, performance=0.5, wrong_qids=None)` + helper `_pick_loopback_target`. `performance` queda por compatibilidad de firma, no se usa.
+- **Opción B dejada COMENTADA** en `graph_engine.py` (`_next_lookahead`): "shortest-path lookahead" — distancia Dijkstra a cada candidato, elegir el más cercano, devolver el primer salto. Para activarla, reemplazar el cuerpo de `get_next_question`.
+- `quiz_routes.py` `/next` calcula `wrong_qids` = preguntas falladas y aún no acertadas, en orden cronológico (más reciente al final), y las pasa al engine.
+- Tests: `test_loopback_*` y `test_cold_start_*` en `tests/test_graph_pipeline.py` (12 tests pasan en total).
+- Doc: `MODULO_GRAFO.md` sección "Bloque B — selección Dijkstra (IMPLEMENTADO)".
 
-Política de selección — tres opciones presentadas, usuario aún no eligió:
+**Quirk conocido (a tener en cuenta):** justo después de fallar una pregunta,
+`last_qid` ES esa pregunta. `_pick_loopback_target` salta el objetivo cuando
+`q == last_qid` (el shortest-path de un nodo a sí mismo es degenerado), así
+que el paso inmediatamente siguiente cae al fallback aleatorio; el loop-back
+se activa recién cuando el estudiante se movió a otra pregunta. El "volver a
+la fallada" sí ocurre, pero un paso después. Si se quiere un ciclo completo
+desde la misma pregunta, habría que implementar shortest-cycle (no hecho).
 
-1. **Vecino directo de menor peso** — argmin sobre `last_qid.out_edges` filtrado por `available_qids \ asked_ids`. Dijkstra se reduce a una lookup de aristas; ignora candidatos que no son vecinos directos.
-2. **Shortest-path lookahead** *(recomendado en la pregunta original)* — para cada candidato X no contestado, `nx.shortest_path_length(last_qid, X, weight='weight')`. Elegir X de menor distancia y devolver el **primer salto** del camino. Aprovecha transitividad cuando `(last_qid → X)` directo no existe pero hay un camino Y intermedio. Esto es lo que justifica usar Dijkstra de verdad.
-3. **Camino al objetivo final** — Dijkstra de `last_qid` a un nodo destino fijo (¿la pregunta más difícil de la sesión? ¿la última?). El siguiente paso es `path[1]`. Requiere definir el objetivo.
+**Verificación end-to-end:** `backend/verify_loopback.py` ejercita las rutas
+reales vía test client sobre sqlite temporal e imprime pesos + camino + cierre
+del bucle. `python verify_loopback.py`.
 
-Llamadas y archivos a tocar cuando se retome:
-- `backend/graph_engine.py:127` — reescribir `get_next_question(last_qid, asked_ids, available_qids, performance=0.5)`. El parámetro `performance` puede quedar deprecado o usarse para ajustar el objetivo en la opción 3.
-- `backend/graph_engine.py:36-44` — limpiar constantes `EPSILON`, `W_TRANS`, `W_CORR` y el comentario asociado.
-- `backend/graph_engine.py:18-21` — actualizar el docstring del módulo.
-- `backend/quiz_routes.py:472` — único call site, no cambia la firma pública si conservamos los kwargs.
-- `backend/MODULO_GRAFO.md:135-143` — mover "Limitaciones y trabajo futuro (Bloque B)" a sección "Bloque B implementado".
-- Tests nuevos en `tests/test_graph_pipeline.py`: verificar (a) que `get_next_question` retorna determinístico el primer salto correcto en el dataset de juguete, (b) que cuando no hay info de `last_qid` cae al fallback, (c) que nunca retorna una pregunta ya en `asked_ids`.
+### Rediseño frontend con skill `impeccable` (HECHO 2026-05-27)
 
-Estado del repo: nada modificado todavía. La conversación se pausó después de que el usuario confirmara "no ε-greedy" pero antes de elegir entre las tres políticas.
+Auditoría + rediseño completo del frontend con `/impeccable`. Decisiones del
+usuario en la entrevista `teach`: registro **product**, estética **SaaS refinado
+tipo Linear**, **tema claro único** (se eliminó el dark mode), anti-referencias
+"plantilla admin genérica" e "infantil/gamificado". Contexto persistido en
+`PRODUCT.md` y `DESIGN.md` en la raíz del repo (leerlos antes de tocar UI).
+
+**Sistema de diseño nuevo (token-based):**
+- Tokens OKLCH como CSS variables en `src/index.css` (`--canvas`, `--surface`,
+  `--sunken`, `--line`, `--ink`/`--body`/`--muted`/`--faint`, `--accent` índigo,
+  semánticos `--success`/`--danger`/`--warning` con variantes `-soft`/`-ink`).
+  Expuestos a Tailwind en `tailwind.config.js` como `bg-surface`, `text-ink`,
+  `border-line`, `bg-accent`, `bg-success-soft text-success-ink`, etc.
+- **Dark mode eliminado por completo**: se borró `ThemeContext.js`, el toggle de
+  `Layout`/`Settings`, `darkMode:'class'` de Tailwind, la capa `html:not(.dark)`
+  de overrides en `index.css`, y el theme-init script de `public/index.html`.
+- Primitivos `components/ui/*` reescritos a tokens. `Stat` ya no usa chips de
+  icono (evita el template hero-metric). `Progress` corrige un bug viejo de
+  `style` (usaba `height` en vez de `width`).
+- Surfaces migradas: `Login`, `Register`, `Layout`, `Settings`, `ChatQuiz`,
+  `StudentDashboard`, `TeacherDashboard`, `BayesianNetworkTab`.
+- `BayesianNetworkTab`: el SVG/canvas tenía hex oscuros hardcodeados. Ahora usa
+  un objeto `T` con sRGB aprox de los tokens + paleta categórica `TOPIC_COLORS`
+  apta para fondo claro. La lógica del grafo (layout, draw, pan/zoom) no cambió.
+- `ChatQuiz`: copy sin emojis decorativos; feedback correcto/incorrecto con icono
+  + color (no solo color, a11y). Columna de lectura `max-w-3xl`.
+- Build verificado (`react-scripts build` compila; solo quedan warnings
+  `exhaustive-deps` preexistentes, ninguno introducido por el rediseño).
 
 ### Data model (`models.py`)
 

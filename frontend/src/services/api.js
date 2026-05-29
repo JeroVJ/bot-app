@@ -77,6 +77,7 @@ export const graphAPI = {
   getHealth: () => api.get('/graph/health'),
   rebuild: () => api.post('/graph/rebuild'),
   rebuildPipeline: () => api.post('/graph/rebuild-pipeline'),
+  reloadQuestions: () => api.post('/graph/reload-questions'),
   seedSimulation: (n_sessions, force = true) => api.post('/graph/seed-simulation', { n_sessions, force }),
   resetTransitions: () => api.post('/graph/reset-transitions'),
   getTopicGraph: () => api.get('/graph/topic-graph'),
