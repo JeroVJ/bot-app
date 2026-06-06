@@ -24,9 +24,11 @@ class DevelopmentConfig(Config):
 class ProductionConfig(Config):
     """Production configuration"""
     DEBUG = False
-    # Railway PostgreSQL provides postgres:// but SQLAlchemy requires postgresql://
-    _db_url = os.environ.get('DATABASE_URL', '')
-    SQLALCHEMY_DATABASE_URI = _db_url.replace('postgres://', 'postgresql://', 1) if _db_url else None
+    # Railway PostgreSQL provides postgres:// but SQLAlchemy requires postgresql://.
+    # Fallback a SQLite si no hay DATABASE_URL, para que la app pueda importarse y
+    # arrancar en local sin un .env (en Railway siempre llega DATABASE_URL postgres).
+    _db_url = os.environ.get('DATABASE_URL', 'sqlite:///quiz_app.db')
+    SQLALCHEMY_DATABASE_URI = _db_url.replace('postgres://', 'postgresql://', 1)
 
 config = {
     'development': DevelopmentConfig,
