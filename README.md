@@ -2,6 +2,11 @@
 
 Aplicación web completa para práctica de ejercicios con chatbot, diseñada para estudiantes y profesores. Incluye autenticación, gestión de sesiones de quiz, seguimiento de progreso y dashboard analítico para profesores.
 
+> **¿Solo quieres correrla en tu computador?** Sigue **[INSTALACION.md](INSTALACION.md)**
+> (o **INSTALACION.pdf**): guía paso a paso para macOS y Windows, pensada para
+> seguirla sin conocimientos previos. El resto de este README es documentación
+> técnica de referencia.
+
 ## 🚀 Características Principales
 
 ### Para Estudiantes
@@ -49,7 +54,6 @@ quiz-app/
 - SQLAlchemy (ORM)
 - Flask-JWT-Extended (Autenticación)
 - PostgreSQL/SQLite (Base de datos)
-- Pandoc (Conversión LaTeX → HTML)
 - Bcrypt (Encriptación de contraseñas)
 
 **Frontend:**
@@ -63,10 +67,9 @@ quiz-app/
 ## 📋 Requisitos Previos
 
 - Python 3.9 o superior
-- Node.js 16 o superior
-- npm o yarn
-- Pandoc (para conversión de LaTeX)
-- PostgreSQL (opcional, para producción)
+- Node.js 18 o superior
+- npm
+- PostgreSQL (opcional, solo para producción)
 
 ## 🔧 Instalación
 
@@ -89,20 +92,10 @@ source venv/bin/activate  # En Windows: venv\Scripts\activate
 # Instalar dependencias
 pip install -r requirements.txt
 
-# Instalar Pandoc
-# Ubuntu/Debian:
-sudo apt-get install pandoc
-# macOS:
-brew install pandoc
-
-# Configurar variables de entorno
+# (Opcional) Configurar variables de entorno; en local hay defaults
 cp .env.example .env
-# Editar .env con tus valores
 
-# Copiar archivo de preguntas
-cp /ruta/a/Preguntas.tex .
-
-# Inicializar base de datos
+# Inicializar base de datos y cargar preguntas
 python init_db.py
 ```
 
