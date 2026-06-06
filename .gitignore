@@ -50,6 +50,15 @@ frontend/yarn-error.log*
 *.swo
 *~
 
+# Claude Code / tooling (local, no compartir)
+.claude/
+.agents/
+skills-lock.json
+
+# Docs locales (artefactos de herramienta, no van al repo)
+DESIGN.md
+PRODUCT.md
+
 # OS
 .DS_Store
 Thumbs.db
