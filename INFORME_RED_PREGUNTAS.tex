@@ -1,0 +1,958 @@
+\documentclass[11pt,a4paper]{article}
+
+% ---------------------------------------------------------------------------
+% Paquetes
+% ---------------------------------------------------------------------------
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage[spanish,es-noshorthands]{babel} % es-noshorthands evita que ~ " < choquen con listings/tikz
+\usepackage[margin=2.4cm]{geometry}
+\usepackage{amsmath,amssymb}
+\usepackage{xcolor}
+\usepackage{listings}
+\usepackage{booktabs}
+\usepackage{longtable}
+\usepackage{enumitem}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,shapes.geometric}
+\usepackage[hidelinks]{hyperref}
+\usepackage{fancyhdr}
+\usepackage{titlesec}
+
+% ---------------------------------------------------------------------------
+% Estilo
+% ---------------------------------------------------------------------------
+\definecolor{codebg}{RGB}{246,247,250}
+\definecolor{codeframe}{RGB}{220,223,230}
+\definecolor{kw}{RGB}{120,40,140}
+\definecolor{cmt}{RGB}{110,120,130}
+\definecolor{str}{RGB}{30,120,70}
+\definecolor{accent}{RGB}{70,60,180}
+
+\lstset{
+  basicstyle=\ttfamily\small,
+  backgroundcolor=\color{codebg},
+  frame=single,
+  rulecolor=\color{codeframe},
+  keywordstyle=\color{kw}\bfseries,
+  commentstyle=\color{cmt}\itshape,
+  stringstyle=\color{str},
+  numberstyle=\tiny\color{cmt},
+  numbers=left,
+  numbersep=8pt,
+  breaklines=true,
+  showstringspaces=false,
+  tabsize=4,
+  columns=fullflexible,
+  keepspaces=true,
+  language=Python,
+  literate={í}{{\'i}}1 {á}{{\'a}}1 {é}{{\'e}}1 {ó}{{\'o}}1 {ú}{{\'u}}1
+           {ñ}{{\~n}}1 {Á}{{\'A}}1 {É}{{\'E}}1 {→}{{$\rightarrow$}}1
+           {≥}{{$\geq$}}1 {≈}{{$\approx$}}1 {θ}{{$\theta$}}1 {β}{{$\beta$}}1,
+}
+
+\newcommand{\code}[1]{\texttt{\small #1}}
+\newcommand{\file}[1]{\texttt{\small #1}}
+
+\titleformat{\section}{\Large\bfseries\color{accent}}{\thesection}{0.7em}{}
+\titleformat{\subsection}{\large\bfseries}{\thesubsection}{0.6em}{}
+
+\pagestyle{fancy}
+\fancyhf{}
+\rhead{\small Red de preguntas --- Bloque A}
+\lhead{\small quiz-app}
+\cfoot{\thepage}
+
+% ---------------------------------------------------------------------------
+\title{\textbf{Red de transición de preguntas}\\[2pt]
+\large Documentación técnica del Bloque A: clases, algoritmos y cumplimiento de tareas}
+\author{quiz-app --- motor de grafo adaptativo}
+\date{\today}
+
+\begin{document}
+\maketitle
+\thispagestyle{fancy}
+
+\begin{abstract}
+\noindent
+Este documento describe el subsistema que modela el banco de preguntas como una
+\textbf{red dirigida} y selecciona la siguiente pregunta de cada estudiante con
+Dijkstra. Cada pregunta es un nodo; una arista $A\!\to\!B$ existe cuando, en
+alguna sesión, después de $A$ vino $B$, y su peso codifica la probabilidad
+empírica de \emph{acertar} $B$ habiéndolo encontrado tras $A$. Se explican las
+clases principales, los algoritmos centrales (con citas al código fuente) y se
+detalla cómo cada una de las ocho tareas del Bloque~A quedó cumplida. Se cierra
+con instrucciones reproducibles para correr el proyecto localmente y desplegarlo
+en Railway.
+\end{abstract}
+
+\tableofcontents
+\bigskip
+
+% ===========================================================================
+\section{La red: idea central}
+% ===========================================================================
+
+El banco de preguntas se representa como un grafo dirigido $G=(V,E)$:
+
+\begin{itemize}[leftmargin=1.4em]
+  \item $V$: una pregunta del banco por nodo.
+  \item $E$: una arista $A\!\to\!B$ por cada par \emph{consecutivo} observado en
+        el histórico de sesiones (después de $A$ vino $B$).
+\end{itemize}
+
+El peso de la arista $A\!\to\!B$ refleja la probabilidad de \emph{acertar} $B$
+dado que apareció después de $A$. Esa probabilidad se estima empíricamente:
+
+\[
+p(A\!\to\!B) \;=\; \frac{\#\{\text{veces que se acertó } B \text{ tras } A\}}
+                        {\#\{\text{veces que apareció } B \text{ tras } A\}}.
+\]
+
+Como Dijkstra \emph{suma} pesos y queremos que el camino más barato sea el de
+mayor probabilidad acumulada de acierto, transformamos la probabilidad a
+$-\log$, de modo que sumar $-\log p$ equivale a multiplicar probabilidades:
+
+\[
+\text{peso}(A\!\to\!B) \;=\; -\ln\!\Big(\tfrac{c+1}{n+2}\Big),
+\qquad c=\text{aciertos},\; n=\text{observaciones},
+\]
+
+con suavizado de Laplace ($+1$ numerador, $+2$ denominador) para que $p=0$ no
+produzca $-\log 0 = +\infty$. El peso resultante es siempre $\geq 0$ y finito.
+
+% ===========================================================================
+\section{Arquitectura del flujo de datos}
+% ===========================================================================
+
+El pipeline es de \textbf{dos tablas} más el grafo en memoria:
+
+\begin{center}
+\begin{tikzpicture}[
+  node distance=10mm,
+  box/.style={draw=accent!70, fill=accent!5, rounded corners=3pt,
+              minimum width=33mm, minimum height=11mm, align=center,
+              font=\small},
+  arr/.style={-{Stealth[length=3mm]}, thick, accent!80}
+]
+  \node[box] (ans) {\textbf{Answer}\\[-1pt]\scriptsize respuestas + orden};
+  \node[box, right=14mm of ans] (raw) {\textbf{RawTransition}\\[-1pt]\scriptsize TABLA 1 (cruda)};
+  \node[box, right=14mm of raw] (agg) {\textbf{QuestionTransition}\\[-1pt]\scriptsize TABLA 2 (agregada + peso)};
+  \node[box, below=10mm of agg] (graph) {\textbf{networkx.DiGraph}\\[-1pt]\scriptsize en memoria + pickle};
+
+  \draw[arr] (ans) -- node[above,font=\scriptsize]{pares $(A,B)$} (raw);
+  \draw[arr] (raw) -- node[above,font=\scriptsize]{group by} (agg);
+  \draw[arr] (agg) -- node[right,font=\scriptsize]{add\_edge(weight)} (graph);
+\end{tikzpicture}
+\end{center}
+
+\begin{itemize}[leftmargin=1.4em]
+  \item \textbf{TABLA 1} (\code{RawTransition}) es la \emph{fuente de verdad}:
+        una fila por cada transición observada, conservando estudiante y sesión.
+  \item \textbf{TABLA 2} (\code{QuestionTransition}) es el resumen estadístico:
+        una fila por par $(A,B)$, con contadores y peso. Alimenta el grafo.
+  \item El grafo de NetworkX se construye desde TABLA 2 y se serializa a
+        \file{instance/quiz\_graph.pkl} para no reconstruirlo en cada uso.
+\end{itemize}
+
+Existen dos modos de mantenimiento: \textbf{incremental}
+(\code{ingest\_session}, al completar cada quiz) y \textbf{completo}
+(\code{rebuild\_full}, regenera todo desde los \code{Answer}).
+
+% ===========================================================================
+\section{Clases principales}
+% ===========================================================================
+
+El modelo de datos vive en \file{backend/models.py}. Las cuatro clases del
+dominio del grafo son:
+
+\subsection{\code{Answer} --- la respuesta cruda (entrada del pipeline)}
+
+Cada respuesta de un estudiante a una pregunta dentro de una sesión. La columna
+clave para reconstruir secuencias es \code{order\_in\_session}
+(\file{models.py:72--100}):
+
+\begin{lstlisting}
+class Answer(db.Model):
+    __tablename__ = 'answers'
+    id = db.Column(db.Integer, primary_key=True)
+    session_id = db.Column(db.Integer, db.ForeignKey('quiz_sessions.id'), nullable=False)
+    question_id = db.Column(db.Integer, nullable=False)
+    user_answer = db.Column(db.String(10))
+    is_correct = db.Column(db.Boolean, nullable=False)
+    answered_at = db.Column(db.DateTime, default=datetime.utcnow)
+    # Posicion (0-indexed) de esta respuesta dentro de su sesion.
+    order_in_session = db.Column(db.Integer, nullable=True)
+    __table_args__ = (
+        db.Index('ix_answers_session_order', 'session_id', 'order_in_session'),
+    )
+\end{lstlisting}
+
+\subsection{\code{RawTransition} --- TABLA 1 (fuente de verdad)}
+
+Una fila por cada par consecutivo $(A,B)$ ya filtrado por ``primer intento del
+estudiante en la pregunta destino''. Conserva \code{user\_id},
+\code{session\_id} y \code{order\_in\_session} (\file{models.py:129--166}):
+
+\begin{lstlisting}
+class RawTransition(db.Model):
+    __tablename__ = 'raw_transitions'
+    id = db.Column(db.Integer, primary_key=True)
+    user_id = db.Column(db.Integer, db.ForeignKey('users.id'), nullable=False)
+    session_id = db.Column(db.Integer, db.ForeignKey('quiz_sessions.id'), nullable=False)
+    order_in_session = db.Column(db.Integer, nullable=False)  # orden de X en la sesion
+    question_from_id = db.Column(db.Integer, nullable=False)  # A (Y)
+    question_to_id   = db.Column(db.Integer, nullable=False)  # B (X)
+    is_correct_to    = db.Column(db.Boolean, nullable=False)  # acerto_B
+    __table_args__ = (
+        db.Index('ix_rt_from_to', 'question_from_id', 'question_to_id'),
+        db.Index('ix_rt_user_to', 'user_id', 'question_to_id'),
+        db.Index('ix_rt_session', 'session_id'),
+    )
+\end{lstlisting}
+
+\subsection{\code{QuestionTransition} --- TABLA 2 (agregada, con peso)}
+
+Una fila por par $(A,B)$ con contadores y el peso de Dijkstra ya calculado. Una
+restricción \code{UNIQUE(from,to)} garantiza la unicidad del par
+(\file{models.py:169--206}):
+
+\begin{lstlisting}
+class QuestionTransition(db.Model):
+    __tablename__ = 'question_transitions'
+    id = db.Column(db.Integer, primary_key=True)
+    question_from_id   = db.Column(db.Integer, nullable=False)  # A
+    question_to_id     = db.Column(db.Integer, nullable=False)  # B
+    total_transiciones = db.Column(db.Integer, default=0, nullable=False)  # total_observaciones
+    total_correctas    = db.Column(db.Integer, default=0, nullable=False)  # total_aciertos
+    peso = db.Column(db.Float, default=0.0, nullable=False)     # -ln((c+1)/(n+2))
+    __table_args__ = (
+        db.UniqueConstraint('question_from_id', 'question_to_id', name='uq_qt_from_to'),
+        db.Index('ix_qt_from', 'question_from_id'),
+        db.Index('ix_qt_to',   'question_to_id'),
+    )
+\end{lstlisting}
+
+\subsection{\code{QuestionOutStats} y \code{QuizGraph}}
+
+\code{QuestionOutStats} (\file{models.py:209--224}) cachea
+\code{total\_salidas(A)} (suma de observaciones salientes de $A$); es
+\emph{legacy}, sólo se usa para visualización ($p_\text{transition}$), no para el
+peso. La clase \code{QuizGraph} (\file{graph\_engine.py:71}) encapsula el grafo
+de NetworkX, su construcción, serialización, salud y la selección de la
+siguiente pregunta; se expone como singleton \code{quiz\_graph} al final del
+módulo (\file{graph\_engine.py:555}).
+
+% ===========================================================================
+\section{Algoritmos principales}
+% ===========================================================================
+
+\subsection{Cálculo del peso (Laplace + logaritmo)}
+
+\file{graph\_pipeline.py:37--49}:
+
+\begin{lstlisting}
+LAPLACE_NUM = 1.0   # +1 al numerador
+LAPLACE_DEN = 2.0   # +2 al denominador
+
+def edge_weight(total_correctas, total_transiciones):
+    """peso = -ln((c + 1) / (n + 2))   (suavizado de Laplace)
+       - c=0, n=1:  -ln(1/3) ~ 1.0986  (no infinito)
+       - c=n=10:    -ln(11/12) ~ 0.0870 (transicion facil -> casi 0)
+       - siempre >= 0 y finito."""
+    p = (total_correctas + LAPLACE_NUM) / (total_transiciones + LAPLACE_DEN)
+    return -math.log(p)
+\end{lstlisting}
+
+\subsection{Construcción incremental de TABLA 1 (filtro de primer intento)}
+
+\code{ingest\_session} procesa los \code{Answer} de \emph{una} sesión, recorre
+los pares consecutivos y descarta los reintentos: si el usuario ya tiene esa
+pregunta como destino, la transición no cuenta
+(\file{graph\_pipeline.py:100--170}):
+
+\begin{lstlisting}
+answers = Answer.query.filter_by(session_id=session_id).order_by(
+    Answer.order_in_session, Answer.answered_at, Answer.id
+).all()
+...
+seen_dst = _seen_destinations_for_user(db, RawTransition, session.user_id)
+for i in range(len(answers) - 1):
+    y_ans = answers[i]
+    x_ans = answers[i + 1]
+    # Filtro de primer intento: si el usuario ya vio X como destino, saltar.
+    if x_ans.question_id in seen_dst:
+        continue
+    seen_dst.add(x_ans.question_id)
+    db.session.add(RawTransition(
+        user_id=session.user_id, session_id=session_id,
+        order_in_session=x_ans.order_in_session,
+        question_from_id=y_ans.question_id,   # A
+        question_to_id=x_ans.question_id,     # B
+        is_correct_to=bool(x_ans.is_correct), # acerto_B
+    ))
+\end{lstlisting}
+
+\subsection{Colapso de TABLA 1 en TABLA 2}
+
+\code{rebuild\_full} reconstruye todo desde cero, agrupando por par $(A,B)$ y
+contando observaciones/aciertos; el orden cronológico por usuario hace el filtro
+de primer intento reproducible (\file{graph\_pipeline.py:209--334}):
+
+\begin{lstlisting}
+pair_buf = defaultdict(lambda: {'n': 0, 'c': 0})
+...
+pair_buf[(y_ans.question_id, x_ans.question_id)]['n'] += 1
+if x_ans.is_correct:
+    pair_buf[(y_ans.question_id, x_ans.question_id)]['c'] += 1
+...
+for (y, x), d in pair_buf.items():
+    n, c = d['n'], d['c']
+    peso = edge_weight(c, n)
+    assert peso >= 0, f"peso negativo para ({y},{x}): {peso}"
+    assert math.isfinite(peso), f"peso no finito para ({y},{x}): {peso}"
+    qt_buf.append(QuestionTransition(
+        question_from_id=y, question_to_id=x,
+        total_transiciones=n, total_correctas=c, peso=peso))
+\end{lstlisting}
+
+\subsection{Construcción del grafo de NetworkX}
+
+\code{QuizGraph.build} crea un \code{DiGraph}, añade un nodo por pregunta y una
+arista por fila de TABLA 2 con \code{weight=peso}
+(\file{graph\_engine.py:82--153}):
+
+\begin{lstlisting}
+G = nx.DiGraph()
+for qid, q in questions.items():
+    G.add_node(qid, tema=q.theme, dificultad=q.difficulty, semana=q.week)
+for t in transitions:
+    if t.total_transiciones < MIN_TRANSITIONS:   # MIN_TRANSITIONS = 1
+        continue
+    y, x = t.question_from_id, t.question_to_id
+    if y not in G or x not in G:
+        continue
+    G.add_edge(y, x,
+        weight=t.peso,                  # Dijkstra-ready
+        n_transitions=t.total_transiciones,
+        n_correct=t.total_correctas,
+        p_correct=round(p_correct, 4),
+        p_transition=round(p_transition, 4))
+\end{lstlisting}
+
+El grafo \textbf{admite ciclos}: es un \code{DiGraph} sin restricción de
+aciclicidad, lo que permite que la selección haga ``loop-back''. Dijkstra es
+correcto sobre grafos dirigidos con ciclos siempre que los pesos sean
+no-negativos --- garantía que da el Laplace.
+
+\subsection{Dijkstra: cómo y por qué funciona aquí}
+
+\textbf{El problema.} Dijkstra encuentra, en un grafo con pesos
+\emph{no-negativos}, el camino de \emph{suma de pesos mínima} entre dos nodos.
+Mantiene una distancia tentativa por nodo y, con una cola de prioridad, va
+``cerrando'' siempre el nodo más cercano todavía abierto y \emph{relajando} sus
+aristas (si llegar a un vecino por el nodo actual es más barato, se actualiza su
+distancia). Como nunca reabre un nodo cerrado, requiere que ningún peso sea
+negativo --- de lo contrario un atajo tardío podría abaratar un nodo ya
+cerrado. Complejidad: $O\big((V+E)\log V\big)$ con heap binario. En el código se
+usa la implementación de NetworkX vía \code{nx.shortest\_path(G, source,
+target, weight='weight')} (\file{graph\_engine.py:316--332}).
+
+\textbf{Por qué $-\log$.} Queremos el camino de \emph{mayor probabilidad
+acumulada de acierto}, es decir maximizar el \emph{producto} de las
+probabilidades de sus aristas. Pero Dijkstra \emph{suma}. La identidad del
+logaritmo convierte producto en suma:
+
+\begin{align*}
+\arg\max_{\text{camino}} \prod_{(A,B)\in\text{camino}} p(A\!\to\!B)
+&= \arg\min_{\text{camino}} \;-\!\!\sum_{(A,B)\in\text{camino}} \ln p(A\!\to\!B)\\
+&= \arg\min_{\text{camino}} \;\sum_{(A,B)\in\text{camino}} \underbrace{\big(-\ln p(A\!\to\!B)\big)}_{\text{peso}}.
+\end{align*}
+
+Por eso el peso es $-\ln p$: \textbf{minimizar la suma de pesos $\equiv$
+maximizar el producto de probabilidades}. Y como $p\in(0,1]$ tras el Laplace,
+$-\ln p \geq 0$ siempre, lo que satisface la condición de no-negatividad de
+Dijkstra (esto es justo lo que afirman los \code{assert} de la Tarea~4 y el test
+de salud de la Tarea~6).
+
+\textbf{Ejemplo concreto (con el fixture de juguete).} El grafo de prueba forma
+el ciclo $1\!\to\!2\!\to\!3\!\to\!4\!\to\!5\!\to\!1$ más un atajo
+$2\!\to\!4\!\to\!3$. Pesos reales del fixture:
+
+\begin{center}
+\small
+\begin{tabular}{@{}lll@{}}
+\toprule
+Arista & $p=\frac{c+1}{n+2}$ & peso $=-\ln p$ \\
+\midrule
+$5\!\to\!1$ & $2/3$ & $0.40546$ \\
+$1\!\to\!2$ & $3/4$ & $0.28768$ \\
+$2\!\to\!3$ & $3/5$ & $0.51083$ \\
+$2\!\to\!4$ & $1/3$ & $1.09861$ \\
+$4\!\to\!3$ & $2/3$ & $0.40546$ \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+Para ir de $5$ a $3$ hay dos caminos:
+\[
+\underbrace{5\!\to\!1\!\to\!2\!\to\!3}_{\text{peso }1.20397,\ p=0.300}
+\qquad\text{vs.}\qquad
+\underbrace{5\!\to\!1\!\to\!2\!\to\!4\!\to\!3}_{\text{peso }2.19722,\ p=0.111}.
+\]
+Dijkstra elige el primero (suma menor $=$ probabilidad acumulada mayor:
+$\tfrac{2}{3}\cdot\tfrac{3}{4}\cdot\tfrac{3}{5}=0.30=e^{-1.20397}$). Es
+exactamente lo que comprueba \code{test\_loopback\_returns\_deterministic\_first\_hop}:
+con \code{last\_qid=5} y \code{wrong\_qids=[3]}, el primer salto del camino es
+$1$.
+
+\subsection{Selección de la siguiente pregunta: Dijkstra ``loop-back''}
+
+La política activa (Bloque~B) no es $\varepsilon$-greedy sino determinista: si el
+estudiante falló una pregunta y no la ha acertado, se traza el camino de menor
+peso hacia ella y se devuelve el primer salto no contestado
+(\file{graph\_engine.py:207--265}):
+
+\begin{lstlisting}
+def get_next_question(self, last_qid, asked_ids, available_qids,
+                      performance=0.5, wrong_qids=None):
+    asked_set = set(asked_ids)
+    remaining = [q for q in available_qids if q not in asked_set]
+    # 1. Cold-start: sin grafo / sin last_qid / last_qid fuera del grafo.
+    if self.G is None or last_qid is None or last_qid not in self.G:
+        return random.choice(remaining) if remaining else None
+    # 2. Loop-back Dijkstra hacia la pregunta fallada.
+    target = self._pick_loopback_target(last_qid, wrong_qids)
+    if target is not None:
+        try:
+            path = nx.shortest_path(self.G, source=last_qid,
+                                    target=target, weight='weight')
+        except (nx.NetworkXNoPath, nx.NodeNotFound):
+            path = None
+        if path and len(path) >= 2:
+            for nxt in path[1:]:
+                if nxt not in asked_set:
+                    return nxt          # primer salto que prepara el reintento
+            return target               # cerrar el bucle: reintentar la fallada
+    # 3. Fallback.
+    return random.choice(remaining) if remaining else None
+\end{lstlisting}
+
+El método auxiliar \code{get\_shortest\_path} (\file{graph\_engine.py:316--332})
+envuelve \code{nx.shortest\_path(..., weight='weight')} y es el que usan la
+prueba de salud y la introspección.
+
+% ===========================================================================
+\section{Cumplimiento de las tareas del Bloque A}
+% ===========================================================================
+
+\subsection*{Tarea 1 --- Auditar y arreglar la estructura de sesiones}
+
+La tabla de intentos es \code{Answer}. Tiene las columnas requeridas:
+\code{estudiante\_id} (vía \code{QuizSession.user\_id}), \code{sesion\_id}
+(\code{Answer.session\_id}), \code{pregunta\_id} (\code{Answer.question\_id}),
+\code{acierto} (\code{Answer.is\_correct}) y, lo indispensable,
+\code{orden\_en\_sesion} (\code{Answer.order\_in\_session},
+\file{models.py:84}). La columna se agrega de forma defensiva si faltara
+(deploy sobre tabla existente) y se rellena para filas legacy ordenando por
+\code{(answered\_at, id)} en \file{init\_db.py:35--80}:
+
+\begin{lstlisting}
+_ensure_column('answers', 'order_in_session', 'INTEGER')
+_ensure_column('question_transitions', 'peso', 'FLOAT NOT NULL DEFAULT 0')
+_backfill_order_in_session()
+\end{lstlisting}
+
+Al escribir nuevas respuestas el orden se calcula como el siguiente índice
+contiguo de la sesión (\file{quiz\_routes.py:151--166}), de modo que extraer la
+secuencia ordenada de cualquier sesión es directo:
+
+\begin{lstlisting}
+next_order = db.session.query(
+    sql_func.coalesce(sql_func.max(Answer.order_in_session), -1) + 1
+).filter(Answer.session_id == data['session_id']).scalar()
+\end{lstlisting}
+
+\emph{Query de ejemplo} (secuencia ordenada de una sesión):
+\begin{lstlisting}[language=SQL,keywordstyle=\color{kw}\bfseries]
+SELECT order_in_session, question_id, is_correct
+FROM answers WHERE session_id = :sid
+ORDER BY order_in_session;
+\end{lstlisting}
+Como las respuestas se obtienen ordenadas por \code{order\_in\_session}, los
+pares consecutivos $(A,B)$ se extraen recorriendo la lista de a dos
+(\code{answers[i]}, \code{answers[i+1]}). La estructura \textbf{sí} permite
+extraer pares; no hizo falta refactor adicional.
+
+\subsection*{Tarea 2 --- Construir TABLA 1 (transiciones crudas)}
+
+\code{RawTransition} es TABLA 1: una fila por cada transición observada, con
+columnas \code{question\_from\_id} ($A$), \code{question\_to\_id} ($B$),
+\code{is\_correct\_to} (acerto\_B), \code{user\_id} y \code{session\_id}
+(\file{models.py:129--166}). Se construye recorriendo cada sesión y tomando los
+pares consecutivos (\code{ingest\_session}, \file{graph\_pipeline.py:126--147};
+\code{rebuild\_full}, \file{graph\_pipeline.py:267--283}).
+
+\textbf{Filtro de primer intento:} si el estudiante ya vio $B$ como destino, la
+transición se descarta (\file{graph\_pipeline.py:131--133}). Es persistente: se
+guarda en la base de datos, no sólo en memoria.
+
+\textbf{Validación a mano:} el fixture de juguete
+(\file{tests/fixtures/toy\_dataset.py}) lista las transiciones de cada sesión
+manualmente y el test \code{test\_rebuild\_full\_produces\_expected\_raw\_count}
+confirma 12 filas; \code{test\_first\_attempt\_filter\_drops\_repeats} valida que
+el reintento $(2\!\to\!3)$ de la sesión S2 no aparece.
+
+\subsection*{Tarea 3 --- Colapsar TABLA 1 en TABLA 2 (agregada)}
+
+\code{QuestionTransition} es TABLA 2: una sola fila por par $(A,B)$ con
+\code{total\_transiciones} (= total\_observaciones) y \code{total\_correctas}
+(= total\_aciertos) (\file{models.py:169--206}). El agregado se hace agrupando
+TABLA 1 por par; en modo incremental con un recuento puntual
+(\file{graph\_pipeline.py:81--93}):
+
+\begin{lstlisting}
+def _recount_pair(db, RawTransition, y, x):
+    res = db.session.query(
+        func.count(RawTransition.id),
+        func.sum(db.case((RawTransition.is_correct_to == True, 1), else_=0)),
+    ).filter(RawTransition.question_from_id == y,
+             RawTransition.question_to_id == x).first()
+    return int(res[0] or 0), int(res[1] or 0)   # (n, c)
+\end{lstlisting}
+
+\textbf{Validación:} \code{test\_aggregate\_counts\_match\_manual} compara la
+TABLA 2 reconstruida contra \code{EXPECTED\_AGG}. P.ej. el par $(2,3)$ debe dar
+$n=3,\ c=2$ exactamente, tal como se calculó a mano en el fixture.
+
+\subsection*{Tarea 4 --- Calcular el peso de cada arista}
+
+$p = (c+1)/(n+2)$ (Laplace, evita $p=0$) y $\text{peso}=-\ln p$. Implementado en
+\code{edge\_weight} (\file{graph\_pipeline.py:37--49}) y guardado como columna
+\code{peso} en TABLA 2. La no-negatividad se afirma con \code{assert} al
+construir (\file{graph\_pipeline.py:304--305}) y se verifica en los tests
+\code{test\_weights\_are\_laplace\_smoothed\_and\_nonneg} y
+\code{test\_zero\_correct\_does\_not\_blow\_up} (pares con $c=0$ siguen finitos y
+$>0$). La transformación log es lo que permite que sumar pesos en Dijkstra
+equivalga a multiplicar probabilidades.
+
+\subsection*{Tarea 5 --- Construir el grafo (NetworkX) y serializarlo}
+
+\code{QuizGraph.build} crea un \code{DiGraph()}, añade nodos y aristas
+\code{add\_edge(A, B, weight=peso)} (\file{graph\_engine.py:110--137}). El grafo
+\textbf{permite ciclos} (no se fuerza DAG). Se serializa a disco con escritura
+atómica tmp+rename para no dejar pickle corrupto
+(\file{graph\_engine.py:159--201}):
+
+\begin{lstlisting}
+def save(self, path=DEFAULT_GRAPH_PATH):
+    payload = {'G': self.G, 'node_count': self._node_count,
+               'edge_count': self._edge_count,
+               'transition_rows_used': self._transition_rows_used}
+    tmp = path + '.tmp'
+    with open(tmp, 'wb') as f:
+        pickle.dump(payload, f, protocol=pickle.HIGHEST_PROTOCOL)
+    os.replace(tmp, path)   # atomico
+\end{lstlisting}
+
+\code{get\_graph()} (\file{graph\_routes.py:14--30}) intenta primero memoria,
+luego \code{load()} del pickle y sólo como último recurso reconstruye desde la
+base --- así sólo el primer worker tras un rebuild paga el costo. El pickle vive
+en \file{backend/instance/quiz\_graph.pkl}.
+
+\subsection*{Tarea 6 --- Verificar la salud del grafo}
+
+\code{get\_health} (\file{graph\_engine.py:338--394}) reporta nodos, aristas,
+nodos aislados, distribución de grado (in/out, min/max/mean), estadísticas de
+peso (incluyendo \code{any\_negative} y \code{any\_non\_finite}) y una
+\emph{prueba de Dijkstra} entre un par conectado al azar:
+
+\begin{lstlisting}
+isolated = [n for n in G.nodes()
+            if G.in_degree(n) == 0 and G.out_degree(n) == 0]
+...
+src = random.choice(sources_with_out)
+reachable = set(nx.descendants(G, src)); reachable.discard(src)
+tgt = random.choice(list(reachable))
+dijkstra_probe = {'source': src, 'target': tgt, **self.get_shortest_path(src, tgt)}
+\end{lstlisting}
+
+Se expone vía \code{GET /api/graph/health} (\file{graph\_routes.py:41--54}). El
+umbral de inclusión \code{MIN\_TRANSITIONS} (\file{graph\_engine.py:49}) está en
+$1$ para mantener todas las transiciones observadas y evitar nodos aislados; se
+puede bajar/subir o generar más datos de simulación si el grafo queda disperso.
+El test \code{test\_health\_reports\_no\_negative\_weights} confirma que no hay
+pesos negativos ni no-finitos.
+
+\subsection*{Tarea 7 --- Tests automatizados}
+
+\file{tests/fixtures/toy\_dataset.py} define 5 preguntas, 5 usuarios y 10
+sesiones inventadas a mano, con la TABLA 1 (12 filas), la TABLA 2 (7 pares) y
+los pesos esperados calculados manualmente. \file{tests/test\_graph\_pipeline.py}
+ejercita \emph{cada paso intermedio}, no sólo el resultado final:
+
+\begin{center}
+\small
+\begin{tabular}{@{}ll@{}}
+\toprule
+\textbf{Test} & \textbf{Qué valida (paso del pipeline)} \\
+\midrule
+\code{test\_rebuild\_full\_produces\_expected\_raw\_count} & TABLA 1: 12 filas, 7 pares \\
+\code{test\_first\_attempt\_filter\_drops\_repeats}        & Filtro de primer intento \\
+\code{test\_aggregate\_counts\_match\_manual}              & TABLA 2: contadores $(n,c)$ \\
+\code{test\_weights\_are\_laplace\_smoothed\_and\_nonneg}  & Peso Laplace, $\geq 0$, finito \\
+\code{test\_zero\_correct\_does\_not\_blow\_up}            & $c=0$ no rompe Dijkstra \\
+\code{test\_dijkstra\_smoke}                               & \code{shortest\_path} sobre el grafo \\
+\code{test\_incremental\_ingest\_matches\_rebuild}         & incremental $\equiv$ completo \\
+\code{test\_loopback\_*}, \code{test\_cold\_start\_*}      & selección (Bloque B) \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+Por ejemplo, la equivalencia del peso se verifica exactamente
+(\file{tests/test\_graph\_pipeline.py:123--136}):
+
+\begin{lstlisting}
+for t in QuestionTransition.query.all():
+    n, c, peso = t.total_transiciones, t.total_correctas, t.peso
+    expected = -math.log((c + 1) / (n + 2))
+    assert peso >= 0
+    assert math.isfinite(peso)
+    assert peso == pytest.approx(expected, abs=1e-9)
+\end{lstlisting}
+
+Los tests usan SQLite \emph{in-memory} aislado por test
+(\file{tests/conftest.py}) y se corren con:
+\begin{lstlisting}[language=bash,numbers=none]
+cd backend && source venv/bin/activate && python -m pytest tests/ -v
+\end{lstlisting}
+
+\subsection*{Tarea 8 --- Documentación del bloque A}
+
+La documentación de referencia del módulo vive en
+\file{backend/MODULO\_GRAFO.md} y en \file{CLAUDE.md} (sección ``Question graph
+engine''), más este informe. Cubren: el flujo
+\emph{sesiones $\to$ TABLA 1 $\to$ TABLA 2 $\to$ grafo}; qué representa cada
+tabla y por qué existen ambas (TABLA 1 = fuente de verdad re-analizable; TABLA 2
+= resumen estadístico que alimenta el grafo); y cómo correr el pipeline
+(endpoints \code{/api/graph/rebuild-pipeline} y \code{/api/graph/seed-simulation},
+o el script \file{reload\_and\_simulate.py}). El diagrama de flujo es el de la
+Sección~2. La guía de ejecución/despliegue es la Sección~7.
+
+% ===========================================================================
+\section{¿Cuántos datos hacen falta para estabilizar el grafo?}
+% ===========================================================================
+
+Un grafo \emph{estable} es aquel en el que añadir más datos ya no cambia los
+caminos que Dijkstra elige. Eso ocurre cuando cada arista tiene suficientes
+observaciones $n$ para que su probabilidad $p=c/n$ deje de oscilar. La respuesta
+corta: \textbf{son millones de transiciones; estabilizar el grafo completo pide
+decenas a cientos de millones.}
+
+\subsection{El estado actual está lejos de ser estable}
+
+Con $N=1100$ preguntas hay $N(N-1)=1\,208\,900$ aristas dirigidas posibles. La
+simulación actual produjo:
+
+\begin{center}
+\small
+\begin{tabular}{@{}lr@{}}
+\toprule
+Sesiones simuladas & $15\,000$ \\
+Transiciones crudas (TABLA 1) & $97\,836$ \\
+Pares únicos / aristas (TABLA 2) & $80\,991$ \\
+\textbf{Observaciones medias por arista} $\bar n$ & $\mathbf{1.21}$ \\
+Cobertura de aristas posibles & $6.7\%$ \\
+Transiciones por sesión & $6.52$ \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+Un $\bar n \approx 1.2$ significa que \emph{casi toda arista se observó una sola
+vez}: su peso sólo puede tomar dos valores ($-\ln\frac{1}{3}$ si se falló,
+$-\ln\frac{2}{3}$ si se acertó). Eso no es una probabilidad estimada, es ruido.
+El grafo \textbf{no está estabilizado}.
+
+\subsection{Cuántas observaciones por arista}
+
+La incertidumbre de una proporción $p=c/n$ se mide con su error estándar
+$\mathrm{SE}=\sqrt{p(1-p)/n}$. Para el peor caso $p=0.5$:
+
+\begin{center}
+\small
+\begin{tabular}{@{}rrr@{}}
+\toprule
+$n$ por arista & $\mathrm{SE}$ & IC $95\%$ ($\pm 1.96\,\mathrm{SE}$) \\
+\midrule
+$1$   & $0.500$ & $\pm 0.98$ \\
+$5$   & $0.224$ & $\pm 0.44$ \\
+$30$  & $0.091$ & $\pm 0.18$ \\
+$100$ & $0.050$ & $\pm 0.10$ \\
+$384$ & $0.026$ & $\pm 0.05$ \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+Reglas prácticas: $n\!\approx\!30$ es el mínimo para que la proporción sea
+``usable''; $n\!\approx\!384$ da un margen de $\pm 0.05$ al $95\%$. Sólo a partir
+de ahí el peso $-\ln p$ deja de moverse cuando llegan datos nuevos.
+
+\subsection{Cuántas transiciones y sesiones en total}
+
+Asumiendo cobertura aproximadamente uniforme de las $\sim 1.21$M aristas
+posibles, el total de transiciones necesarias es $T \approx N(N-1)\cdot n^\star$,
+y las sesiones $\approx T / 6.5$ (transiciones por sesión actuales):
+
+\begin{center}
+\small
+\begin{tabular}{@{}lrr@{}}
+\toprule
+Objetivo $n^\star$ por arista & Transiciones $T$ & Sesiones $\approx$ \\
+\midrule
+$1$ (estado actual)            & $\sim 0.1$M & $15$k \\
+$30$ (usable)                  & $\sim 36$M  & $5.6$M \\
+$100$ (cómodo)                 & $\sim 121$M & $18.5$M \\
+$384$ ($\pm 0.05$ al $95\%$)   & $\sim 464$M & $71.2$M \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+Es decir: para un grafo \emph{realmente} estable hacen falta del orden de
+\textbf{decenas a cientos de millones de transiciones}, equivalentes a millones
+de sesiones simuladas.
+
+\subsection{El techo estructural con estudiantes reales}
+
+Con estudiantes reales hay un límite duro: el \textbf{filtro de primer intento}
+(Tarea~2) cuenta cada pregunta-destino \emph{una sola vez por estudiante}, así
+que un estudiante aporta como máximo $N-1=1099$ transiciones en toda su vida.
+Para llegar a los objetivos anteriores haría falta:
+
+\begin{center}
+\small
+\begin{tabular}{@{}lr@{}}
+\toprule
+Objetivo & Estudiantes que exhaustan el banco \\
+\midrule
+$n^\star = 30$  & $\sim 33\,000$ \\
+$n^\star = 384$ & $\sim 422\,000$ \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+Por eso la simulación crea \textbf{un usuario sintético por sesión}
+(\file{simulation.py}): sin ese truco el filtro de primer intento descartaría
+casi todo y nunca se acumularían observaciones. Aun así, esperar millones de
+sesiones reales no es viable.
+
+\subsection{Qué hacer en la práctica}
+
+Como el grafo completo no es estabilizable con datos reales, la estrategia es
+\textbf{reducir el espacio de aristas} para concentrar las observaciones donde
+importan:
+
+\begin{itemize}[leftmargin=1.4em]
+  \item \textbf{Restringir aristas candidatas} a mismo tema o misma semana. Si
+        el grafo efectivo baja de $1.2$M a, por ejemplo, $\sim 20$k pares
+        plausibles, con $n^\star=30$ bastan $\sim 600$k transiciones
+        ($\sim 90$k sesiones) en lugar de millones.
+  \item \textbf{Subir \code{MIN\_TRANSITIONS}} (\file{graph\_engine.py:49}) para
+        descartar aristas con $n=1$ ruidosas, a costa de un grafo más disperso
+        hasta tener datos --- justo el \emph{trade-off} que menciona la Tarea~6.
+  \item \textbf{Bootstrap con simulación} (\code{seed-simulation}) para arrancar,
+        y dejar que los datos reales \emph{refinen} las aristas más transitadas
+        con el tiempo, no que las cubran todas.
+  \item \textbf{Criterio de convergencia} para decidir ``ya está estable'':
+        reconstruir el grafo periódicamente y verificar que (a) los caminos de
+        Dijkstra entre pares muestreados no cambian, o (b) el cambio medio de
+        peso por arista entre dos reconstrucciones cae por debajo de un
+        $\varepsilon$. La salud del grafo (Tarea~6) ya expone los insumos
+        (\code{weight\_stats}, \code{dijkstra\_probe}) para automatizar esa
+        comprobación.
+\end{itemize}
+
+\noindent
+\textbf{Conclusión:} estabilizar el grafo \emph{denso} de 1100 preguntas exige
+del orden de $10^7$--$10^8$ transiciones (millones de sesiones); con estudiantes
+reales eso es inalcanzable por el filtro de primer intento, así que el camino
+práctico es restringir las aristas (tema/semana), elevar el umbral mínimo y usar
+la simulación como bootstrap.
+
+% ===========================================================================
+\section{Cómo correr el proyecto}
+% ===========================================================================
+
+\subsection{Requisitos}
+Python 3.9+ (probado hasta 3.14), Node 18+ y Git. \textbf{No} se necesita
+PostgreSQL, Docker ni Pandoc para correrlo en local: el backend usa SQLite por
+defecto (un archivo, sin instalar nada) y carga las preguntas con un parser de
+LaTeX propio. El backend es Flask + SQLAlchemy; el frontend es React (CRA).
+
+\medskip
+\noindent\fbox{\parbox{0.97\linewidth}{\small Para una guía paso a paso pensada
+para alguien sin experiencia (con instrucciones de \textbf{macOS} y
+\textbf{Windows} lado a lado, verificación y solución de problemas), ver el
+archivo \file{INSTALACION.pdf} / \file{INSTALACION.md} en la raíz del repo. Esta
+sección es el resumen para quien ya tiene el entorno listo.}}
+
+\subsection{Backend local (SQLite por defecto)}
+
+\noindent\textbf{macOS / Linux:}
+\begin{lstlisting}[language=bash,numbers=none]
+cd backend
+python3 -m venv venv && source venv/bin/activate
+pip install -r requirements.txt
+
+# 1. Crear esquema, sembrar usuarios y cargar el banco de preguntas
+python init_db.py
+
+# 2. Servidor de desarrollo (0.0.0.0:5000, debug)
+python app.py
+\end{lstlisting}
+
+\noindent\textbf{Windows (PowerShell):}
+\begin{lstlisting}[language=bash,numbers=none]
+cd backend
+python -m venv venv
+venv\Scripts\Activate.ps1      # si PowerShell bloquea scripts:
+                               #   Set-ExecutionPolicy -Scope CurrentUser RemoteSigned
+                               # o en CMD: venv\Scripts\activate.bat
+pip install -r requirements.txt
+python init_db.py
+python app.py
+\end{lstlisting}
+
+\noindent
+El \code{requirements.txt} usa pines \code{>=} para bajar wheels compatibles con
+cualquier Python 3.9--3.14 sin compilar nada. El driver de PostgreSQL
+(\code{psycopg2-binary}) está marcado como opcional (\code{python\_version <
+"3.14"}) porque solo hace falta en producción; en local no se instala ni se
+importa, evitando el error de compilación que aparecía en Python nuevo.
+
+\medskip
+Cuentas sembradas por \code{init\_db.py}: profesor \code{admin}/\code{admin123};
+estudiantes \code{202012341}--\code{202012343}/\code{student123}.
+
+\subsection{Poblar el grafo (simulación)}
+
+Sin datos reales, se bootstrapea el grafo con sesiones sintéticas. Dos opciones:
+
+\begin{lstlisting}[language=bash,numbers=none]
+# A) Endpoint (requiere token de profesor):
+#    POST /api/graph/seed-simulation   body: {"n_sessions": 15000, "force": true}
+#    POST /api/graph/rebuild-pipeline  (reconstruye TABLA 1 + TABLA 2)
+
+# B) Script one-off (recarga banco + simula 15k sesiones sobre SQLite local):
+cd backend && source venv/bin/activate && python reload_and_simulate.py
+\end{lstlisting}
+
+Verificación end-to-end de la selección loop-back:
+\begin{lstlisting}[language=bash,numbers=none]
+cd backend && python verify_loopback.py
+\end{lstlisting}
+
+\subsection{Frontend local}
+
+Los comandos de \code{npm} son idénticos en macOS y Windows. Abre una
+\textbf{segunda} terminal (deja el backend corriendo en la primera):
+
+\begin{lstlisting}[language=bash,numbers=none]
+cd frontend
+npm install
+npm start          # http://localhost:3000  (proxy -> :5000)
+npm run build      # build de produccion -> build/
+\end{lstlisting}
+
+\noindent
+No hace falta crear \file{.env}: el frontend ya apunta a
+\code{http://localhost:5000/api} por defecto. Solo se crea para cambiar esa URL
+(\code{REACT\_APP\_API\_URL}).
+
+\subsection{PostgreSQL local (opcional, en vez de SQLite)}
+
+\begin{lstlisting}[language=bash,numbers=none]
+docker-compose up -d postgres        # postgres:16 en :5432, Adminer en :8080
+cp backend/.env.docker backend/.env
+cd backend && python init_db.py
+\end{lstlisting}
+
+\subsection{Variables de entorno (backend, \file{.env})}
+
+\begin{center}
+\small
+\begin{tabular}{@{}lll@{}}
+\toprule
+\textbf{Variable} & \textbf{Para qué} & \textbf{Ejemplo / default} \\
+\midrule
+\code{DATABASE\_URL} & Conexión a la BD & \code{sqlite:///quiz\_app.db} \\
+ & (prod) & \code{postgresql://user:pass@host:5432/db} \\
+\code{JWT\_SECRET\_KEY} & Firma de tokens JWT & \emph{cadena secreta} \\
+\code{SECRET\_KEY} & Secret de Flask & \emph{cadena secreta} \\
+\code{JWT\_ACCESS\_TOKEN\_EXPIRES} & Vida del token (horas) & \code{1} \\
+\code{FLASK\_ENV} & \code{development} / \code{production} & \code{development} \\
+\code{FRONTEND\_URL} & Origen permitido (CORS) & \code{http://localhost:3000} \\
+\code{PORT} & Puerto (lo inyecta Railway) & \code{8080} \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\noindent
+Nota: si \code{DATABASE\_URL} empieza con \code{postgres://}, \file{config.py}
+lo reescribe a \code{postgresql://} automáticamente (compatibilidad Railway). En
+el frontend la única variable es \code{REACT\_APP\_API\_URL}.
+
+\subsection{Despliegue en Railway (backend)}
+
+El repo ya trae \file{Procfile}, \file{railway.json} y \file{start.sh}. Railway
+usa NIXPACKS y arranca con \file{start.sh}, que corre \code{init\_db.py} (crea
+tablas + migraciones defensivas) y luego gunicorn:
+
+\begin{lstlisting}[language=bash,numbers=none]
+# backend/start.sh (lo ejecuta Railway)
+python init_db.py
+exec gunicorn 'app:create_app()' \
+  --bind 0.0.0.0:${PORT:-8080} --workers 2 --timeout 600 --log-level info
+\end{lstlisting}
+
+\textbf{Pasos:}
+\begin{enumerate}[leftmargin=1.6em]
+  \item Crear un proyecto en Railway y añadir el plugin \textbf{PostgreSQL}
+        (expone \code{DATABASE\_URL} automáticamente).
+  \item Conectar el repo; fijar el \emph{root} del servicio en \file{backend/}.
+  \item Definir variables: \code{JWT\_SECRET\_KEY}, \code{SECRET\_KEY},
+        \code{FLASK\_ENV=production}, \code{FRONTEND\_URL} (la URL pública del
+        frontend). \code{DATABASE\_URL} y \code{PORT} los provee Railway.
+  \item Deploy. Tras el primer arranque, autenticarse como profesor y llamar
+        \code{POST /api/graph/seed-simulation} + \code{rebuild-pipeline} para
+        poblar el grafo en producción.
+\end{enumerate}
+
+\textbf{Gotcha:} bajo gunicorn el grafo \emph{no} se construye al arrancar (eso
+sólo ocurre con \code{python app.py}); por eso \code{/api/quiz/next} lo
+reconstruye de forma \emph{lazy} en el primer request
+(\file{quiz\_routes.py:497--498}), y cada worker mantiene su copia, compartida
+vía el pickle de \file{instance/}.
+
+\subsection{Despliegue del frontend (Vercel)}
+
+El frontend incluye \file{vercel.json} con rewrite SPA. Configurar el directorio
+raíz en \file{frontend/}, build \code{npm run build}, output \file{build/}, y la
+variable \code{REACT\_APP\_API\_URL} apuntando a la URL pública del backend en
+Railway (p.ej. \code{https://<servicio>.railway.app/api}). Recordar añadir esa
+URL del frontend a \code{FRONTEND\_URL} del backend para que el CORS la permita.
+
+% ===========================================================================
+\section{Resumen}
+% ===========================================================================
+
+El subsistema cumple el Bloque~A completo: la tabla de sesiones tiene
+\code{order\_in\_session} y permite extraer secuencias (T1); \code{RawTransition}
+es la TABLA 1 persistente con filtro de primer intento (T2); se colapsa en
+\code{QuestionTransition} con contadores (T3); el peso es $-\ln$ de la
+probabilidad suavizada con Laplace, $\geq 0$ y finito (T4); el grafo es un
+\code{DiGraph} con ciclos, serializado a pickle (T5); hay diagnóstico de salud
+con prueba de Dijkstra (T6); el pipeline está cubierto paso a paso por tests
+sobre un dataset de juguete (T7); y todo queda documentado, con instrucciones de
+ejecución local y en Railway (T8).
+
+\end{document}
