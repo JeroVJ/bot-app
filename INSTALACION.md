@@ -168,6 +168,54 @@ tarde, presiona `Ctrl + C`.
 > Verifica que funciona abriendo <http://localhost:5000/api/quiz/themes> en el
 > navegador: debe devolver texto (JSON), no un error de conexión.
 
+### 3.6 Si el puerto 5000 está ocupado (cambiar a 5001)
+
+A veces el puerto **5000 está ocupado** por otra aplicación. En **macOS** lo más
+común es el *Receptor AirPlay* del sistema; también puede pasar si dejaste otra
+copia del backend corriendo. El síntoma es un error al arrancar parecido a:
+
+```
+OSError: [Errno 48] Address already in use      (macOS)
+Port 5000 is in use by another program          (mensaje de Flask)
+```
+
+La forma más simple de resolverlo es **mover el backend al puerto 5001**. Para
+eso hay que tocar **exactamente dos archivos** (el backend y el punto donde el
+frontend lo busca). Cambia `5000` por `5001` en ambos:
+
+| # | Archivo | Qué función / línea cambiar | Cambio |
+|---|---------|-----------------------------|--------|
+| 1 | `backend/app.py` | Bloque de arranque local `if __name__ == '__main__':`, la línea `port = int(os.getenv('PORT', 5000))` (la que pasa el puerto a `app.run(...)`) | `5000` → `5001` |
+| 2 | `frontend/src/services/api.js` | La constante `API_URL` (línea 3): `process.env.REACT_APP_API_URL \|\| 'http://localhost:5000/api'` | `5000` → `5001` |
+
+Cómo queda cada uno:
+
+**Archivo 1 — `backend/app.py`** (la función de arranque que levanta el servidor):
+
+```python
+# Run app
+port = int(os.getenv('PORT', 5001))   # antes: 5000
+app.run(host='0.0.0.0', port=port, debug=True)
+```
+
+**Archivo 2 — `frontend/src/services/api.js`** (la constante que le dice al
+frontend a qué dirección pedirle los datos al backend):
+
+```javascript
+const API_URL = process.env.REACT_APP_API_URL || 'http://localhost:5001/api';  // antes: 5000
+```
+
+Después de guardar los dos archivos, vuelve a arrancar el backend
+(`python app.py`) — ahora dirá `Running on http://0.0.0.0:5001` — y el frontend
+(`npm start`). Ambos deben quedar apuntando al **mismo** puerto 5001; si cambias
+solo uno, el frontend mostrará *"Network Error"* al iniciar sesión.
+
+> **Nota:** el archivo `frontend/package.json` tiene una línea
+> `"proxy": "http://localhost:5000"`. No hace falta tocarla, porque el frontend
+> usa la URL absoluta de `api.js` (los dos archivos de la tabla son suficientes).
+> Si de todas formas quieres dejarlo consistente, también puedes cambiar ahí
+> `5000` → `5001`.
+
 ---
 
 ## 4. Configurar y arrancar el frontend (Terminal 2)
@@ -254,7 +302,7 @@ npm start
 | `pip install` falla compilando `psycopg2` | Estás en una versión de Python muy nueva | Ya está resuelto: el `requirements.txt` lo omite en local. Asegúrate de tener la última versión del repo (`git pull`) |
 | La activación del `venv` falla en PowerShell | Política de ejecución de scripts | `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned`, o usa CMD: `venv\Scripts\activate.bat` |
 | El frontend carga pero dice *"Network Error"* al iniciar sesión | El backend no está corriendo | Revisa que la Terminal 1 muestre `Running on http://0.0.0.0:5000` |
-| `Port 5000 is in use` (macOS) | El "AirPlay Receiver" de macOS usa el 5000 | Desactívalo en *Ajustes del Sistema → General → AirDrop y Handoff → Receptor AirPlay* |
+| `Port 5000 is in use` / `Address already in use` | El "AirPlay Receiver" de macOS (u otra app) usa el 5000 | Desactiva AirPlay en *Ajustes del Sistema → General → AirDrop y Handoff → Receptor AirPlay*, **o** cambia el backend al puerto 5001 siguiendo el paso **3.6** |
 | `npm start` falla con error de OpenSSL | Node muy nuevo con build antiguo | Corre `npm install` de nuevo; si persiste, usa Node 18 o 20 LTS |
 | Cambiaste preguntas y no aparecen | La BD solo se carga una vez | Borra `backend/instance/quiz_app.db` y vuelve a correr `python init_db.py` |
 
